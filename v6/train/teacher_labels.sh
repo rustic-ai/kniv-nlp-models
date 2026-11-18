@@ -15,6 +15,10 @@ worker() {   # first step
   for k in $(seq $1 $2 7); do one s4 $k 8; done
   for k in $(seq $1 $2 1); do one news $k 2; done
 }
+# one window first, in one process: it downloads the teacher, its verifier and its route, which the
+# workers would otherwise race to fetch (three shards failed on a missing checkpoint the first time)
+$PY -m v6.train.teacher_labels dump --run $RUN --set student --shard 0/$S --limit 1 --name tl-warm > /content/tl-warm.log 2>&1 \
+  || echo "warm-up failed: $(tail -n 1 /content/tl-warm.log)"
 for t in 1 2; do       # a second pass reruns what failed (resuming from its saved records)
   for j in $(seq 0 $((P - 1))); do worker $j $P & done; wait
 done
