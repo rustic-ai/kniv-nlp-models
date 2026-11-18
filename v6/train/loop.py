@@ -587,6 +587,12 @@ def main() -> int:
     ap.add_argument("--student-weight", type=int, default=1,
                     help="with --student-targets: copies of the student windows in the mix")
     ap.add_argument("--student-limit", type=int, help="with --student-targets: at most this many windows")
+    ap.add_argument("--student-v8", nargs="?", const="teacher-labels-v8", metavar="NAME",
+                    help="with --student-targets: the knowledge layer from the v8 teachers' labels "
+                         "(student_kd.build_v8; the runs repo directory NAME), v7's targets for the "
+                         "linguistic heads; adds the stage 4 and news windows")
+    ap.add_argument("--student-v8-sets", default="student,s4,news",
+                    help="with --student-v8: the labelled sets to train on")
     ap.add_argument("--rel-xattn-layers", type=int, default=2,
                     help="label-to-document attention layers in the zero-shot relation head "
                          "(added layers start as the identity)")
@@ -875,9 +881,17 @@ def main() -> int:
         from ..label_bank import load as load_bank
         from .student_kd import student_features
         preparing("featurising the student windows")
-        sfeats = student_features(Path(args.student_targets), tok, spec, vocab, load_bank(),
-                                  markers=args.rel_markers, limit=args.student_limit,
-                                  windows=args.student_windows, name=args.student_targets_name)
+        if args.student_v8:
+            from .student_kd import student_features_v8
+            sfeats = student_features_v8(Path(args.student_targets), tok, spec, vocab, load_bank(),
+                                         markers=args.rel_markers, limit=args.student_limit,
+                                         windows=args.student_windows, name=args.student_targets_name,
+                                         v8_name=args.student_v8,
+                                         sets=tuple(x for x in args.student_v8_sets.split(",") if x))
+        else:
+            sfeats = student_features(Path(args.student_targets), tok, spec, vocab, load_bank(),
+                                      markers=args.rel_markers, limit=args.student_limit,
+                                      windows=args.student_windows, name=args.student_targets_name)
         train = train + sfeats * args.student_weight
         if args.kd_attr_neg > 1:
             from .student_kd import has_negation

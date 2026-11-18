@@ -43,6 +43,105 @@ KD_HEADS = ("kd_pos", "kd_morph", "kd_lemma", "kd_ner", "kd_ent", "kd_arc", "kd_
 # Ranking distillation reads rows where the teachers see a plausible answer:
 # a row whose best teacher margin is below this says "none", not an order.
 RANK_MIN = -1.0
+# v8 (plan r4 stage 6, decision 16): the knowledge layer from the v8
+# teachers' labels (``teacher_labels``), the linguistic heads from v7's targets
+# (the v8 teachers' are v7's, identical). DeBERTa leads on mentions, negation
+# and hedging, long windows and business relations; UltraBERT is the only
+# source of the other relations on short texts.
+V8_TEACHERS = ("ultrabert-380m-v8p3-d123", "deberta-v3-large-v8p3-d123")
+V8_LABELS = "teacher-labels-v8"
+V8_KEYS = ("ent", "coref", "span", "rel", "rel_ents", "attr")
+V8_WEIGHTS = dict(WEIGHTS, ent=.25, span=.25, attr=.25)
+V8_SETS = ("student", "s4", "news")
+BUSINESS = frozenset(("supplier of", "customer of", "acquired", "holds stake in", "sued", "fined by",
+                      "board member of", "priced at"))
+REL_SHORT, REL_DEBERTA = 1.0, .25
+
+
+def v8_rel_weight(set_name: str):
+    """UltraBERT's weight for a relation (by name) in a window of ``set_name``."""
+    if set_name == "s4":
+        return lambda name: REL_DEBERTA
+    return lambda name: REL_DEBERTA if name in BUSINESS else REL_SHORT
+
+
+def apply_route(t: dict) -> dict:
+    """The teacher as deployed: the margins of its routed relations are the route's."""
+    routed = set(int(x) for x in t.get("routed") or [])
+    if not routed or "rel" not in t:
+        return t
+    h, tl, r, m = t["rel"]
+    keep = np.array([int(x) not in routed for x in r], dtype=bool)
+    parts = [(h[keep], tl[keep], r[keep], m[keep])]
+    if "rel_route" in t:
+        rh, rt, rr, rm = t["rel_route"]
+        ok = rm.astype(np.float32) > FLOOR
+        parts.append((rh[ok], rt[ok], rr[ok], rm[ok]))
+    t = dict(t)
+    t["rel"] = tuple(np.concatenate([p[k] for p in parts]).astype(dt)
+                     for k, dt in enumerate((np.int32, np.int32, np.int16, np.float16)))
+    return t
+
+
+def align(ents_from: list, ents_to: list) -> dict:
+    """One teacher's end-to-end entity ids to the other's: the first entity of
+    ``ents_to`` sharing a mention."""
+    at: dict = {}
+    for j, e in enumerate(ents_to):
+        for m in e["spans"]:
+            at.setdefault(tuple(m), j)
+    out = {}
+    for i, e in enumerate(ents_from):
+        for m in e["spans"]:
+            if tuple(m) in at:
+                out[i] = at[tuple(m)]
+                break
+    return out
+
+
+def remap_entities(t: dict, to: dict) -> dict:
+    """A teacher's entity ids rewritten by ``to`` (speakers, ``-1-p``, keep
+    theirs); facts on an unmatched entity are dropped."""
+    f = lambda e: int(e) if e < 0 else to.get(int(e), -999)
+    t = dict(t)
+    if "rel" in t:
+        h, tl, r, m = t["rel"]
+        hh = np.array([f(x) for x in h], dtype=np.int32)
+        tt = np.array([f(x) for x in tl], dtype=np.int32)
+        ok = (hh != -999) & (tt != -999)
+        t["rel"] = (hh[ok], tt[ok], r[ok], m[ok])
+    if "rel_ents" in t:
+        t["rel_ents"] = np.array([f(x) for x in t["rel_ents"] if f(x) != -999], dtype=np.int32)
+    if t.get("attr"):
+        a = dict(t["attr"])
+        hh = np.array([f(x) for x in a["h"]], dtype=np.int32)
+        tt = np.array([f(x) for x in a["t"]], dtype=np.int32)
+        ok = (hh != -999) & (tt != -999)
+        for k in ("r", "polarity", "modality", "holder", "time"):
+            a[k] = a[k][ok]
+        a["h"], a["t"] = hh[ok], tt[ok]
+        a["pointer_ids"] = np.array([x if x == -99 else f(x) for x in a["pointer_ids"]], dtype=np.int32)
+        t["attr"] = a
+    return t
+
+
+def v8_pair(v7: tuple | None, v8: tuple) -> tuple:
+    """Both teachers' targets for one window: v7's linguistic keys (none for the
+    stage 4 and news windows) under the v8 teachers' knowledge keys, as deployed."""
+    out = []
+    for a7, a8 in zip(v7 or (None, None), v8):
+        t = dict(a7) if a7 is not None else {"W": a8["W"]}
+        for k in V8_KEYS:
+            t.pop(k, None)
+            if k in a8:
+                t[k] = a8[k]
+        t["routed"], t["rel_route"] = a8.get("routed"), a8.get("rel_route")
+        if "rel_route" not in a8:
+            t.pop("rel_route")
+        out.append(apply_route(t))
+    return tuple(out)
+
+
 SIZES = {"pos": "pos", "morph": "morph", "lemma": "lemma", "ner": "ner", "deprel": "dep"}
 
 
@@ -74,18 +173,36 @@ def _mix_topk(a, b, Wa, Wb, Ws, w):
 
 
 def window_features(w: dict, tA: dict, tB: dict, tok, spec, vocab, rel_id: dict, type_id: dict,
-                    markers: bool = True, n_rel: int = 0) -> dict | None:
+                    markers: bool = True, n_rel: int = 0, weights: dict | None = None,
+                    rel_weight=None) -> dict | None:
     """A training item for one student window: no hard labels, the teachers'
-    mixed targets under ``kd``."""
-    from .data import blank_window, marker_features, speaker_turns
-    from .kdata import span_targets
+    mixed targets under ``kd``. Without the linguistic keys (``pos`` ...: the v8
+    labels of the stage 4 and news windows) only the knowledge targets are set.
+    ``weights``: UltraBERT's weight per head (default ``WEIGHTS``);
+    ``rel_weight``: its weight per relation name (default ``weights["rel"]``)."""
+    from .data import blank_window
+    W8 = weights or WEIGHTS
+    rw = rel_weight or (lambda name: W8["rel"])
+    ling = "pos" in tA and "pos" in tB
     tokens, sp = w["tokens"], [tuple(x) for x in w["sentence_spans"]]
-    preds = sorted({int(p) for p, *_ in tA["srl"]} | {int(p) for p, *_ in tB["srl"]})
+    preds = sorted({int(p) for p, *_ in tA["srl"]} | {int(p) for p, *_ in tB["srl"]}) if ling else []
     f = blank_window(tokens, sp, tok, spec.max_subwords, vocab.size("cls"), predicates=preds)
     Ws, Wa, Wb = f["_W"], tA["W"], tB["W"]
     kd: dict = {"W": Ws}
-    for h in ("pos", "morph", "lemma", "ner", "ent"):
-        kd[h] = _mix_topk(tA[h], tB[h], Wa, Wb, Ws, WEIGHTS[h])
+    for h in (("pos", "morph", "lemma", "ner") if ling else ()) + ("ent",):
+        kd[h] = _mix_topk(tA[h], tB[h], Wa, Wb, Ws, W8[h])
+    if ling:
+        _linguistic(kd, f, tA, tB, Ws, Wa, Wb, sp, W8)
+    _knowledge(kd, f, w, tA, tB, Ws, Wa, Wb, sp, tokens, tok, vocab, rel_id, type_id, markers, n_rel, W8, rw)
+    f["kd"] = kd
+    return f
+
+
+def _nm(x) -> str:
+    return x if isinstance(x, str) else x["name"]
+
+
+def _linguistic(kd, f, tA, tB, Ws, Wa, Wb, sp, WEIGHTS):
     kd["arc"] = _mix_topk(tA["arc"], tB["arc"], Wa, Wb, Ws, WEIGHTS["arc"])
     # DEP labels at the mixed arc's best head, from the teachers whose tree
     # head it is.
@@ -131,6 +248,12 @@ def window_features(w: dict, tA: dict, tB: dict, tok, spec, vocab, rel_id: dict,
     kd["cls"] = (WEIGHTS["cls"] * tA["cls"].astype(np.float32) + (1 - WEIGHTS["cls"]) * tB["cls"].astype(np.float32))[:S]
     kd["sentiment"] = (WEIGHTS["sentiment"] * tA["sentiment"].astype(np.float32)
                        + (1 - WEIGHTS["sentiment"]) * tB["sentiment"].astype(np.float32))[:S]
+
+
+def _knowledge(kd, f, w, tA, tB, Ws, Wa, Wb, sp, tokens, tok, vocab, rel_id, type_id, markers, n_rel,
+               WEIGHTS, rw):
+    from .data import marker_features, speaker_turns
+    from .kdata import span_targets
     co_i = np.full((Ws, 16), -2, dtype=np.int32)
     co_p = np.zeros((Ws, 16), dtype=np.float32)
     for i in range(Ws):
@@ -147,7 +270,7 @@ def window_features(w: dict, tA: dict, tB: dict, tok, spec, vocab, rel_id: dict,
     f.update(coref=None, rel=None, _n_rel=n_rel or vocab.size("relations"))   # columns index the whole bank
     # Typed spans: the window's types by bank id.
     if w.get("types") and "span" in tA and "span" in tB:
-        cols = [type_id.get(n) for n in w["types"]]
+        cols = [type_id.get(_nm(n)) for n in w["types"]]
         f["ents"] = span_targets([], Ws, f["word_ok"], [c for c in cols if c is not None], True)
         f["ents"]["unlabelled_keep"] = 0.0          # no hard "not an entity" labels: the targets teach
         acc: dict = defaultdict(lambda: [FLOOR, FLOOR])
@@ -175,7 +298,7 @@ def window_features(w: dict, tA: dict, tB: dict, tok, spec, vocab, rel_id: dict,
             if ms and ei in both:
                 ids.append(ei); spans.append(np.asarray(ms, dtype=np.int32))
         if len(spans) >= 2:
-            cols = [rel_id.get(n) for n in w["relations"]]
+            cols = [rel_id.get(_nm(n)) for n in w["relations"]]
             schema = [c for c in cols if c is not None]
             f["rel"] = {"spans": spans, "types": np.zeros(len(spans), dtype=np.int32), "triples": [],
                         "evidence": [], "schema": schema, "partial": True, "unlabelled_keep": 0.0,
@@ -190,21 +313,22 @@ def window_features(w: dict, tA: dict, tB: dict, tok, spec, vocab, rel_id: dict,
                 for h, tl, r, m in zip(*t["rel"]):
                     if int(h) in pos and int(tl) in pos and cols[r] is not None:
                         acc[(pos[int(h)], pos[int(tl)], cols[r])][k_] = float(m)
-            kd["rel"] = {key: WEIGHTS["rel"] * a + (1 - WEIGHTS["rel"]) * b for key, (a, b) in acc.items()}
+            wr = {c: rw(_nm(n)) for n, c in zip(w["relations"], cols) if c is not None}
+            kd["rel"] = {key: wr[key[2]] * a + (1 - wr[key[2]]) * b for key, (a, b) in acc.items()}
             kd["rel_n"] = len(spans)
-            f["rel"]["attrs"] = _attr_targets(tA, tB, pos, cols, kd["rel"])
-    f["kd"] = kd
-    return f
+            f["rel"]["attrs"] = _attr_targets(tA, tB, pos, cols, kd["rel"], WEIGHTS["attr"])
 
 
-def _attr_targets(tA: dict, tB: dict, pos: dict, cols: list, rel: dict) -> list[dict]:
+
+def _attr_targets(tA: dict, tB: dict, pos: dict, cols: list, rel: dict, wa: float | None = None) -> list[dict]:
     """Fact attributes from both teachers, as the hard labels the attribute
     head trains on (the distributions mixed at ``WEIGHTS["attr"]``, argmax, under its class
     weights): for every fact the mixture accepts (margin > 0) that a teacher
     described, on the student's entity positions. A holder or time the
     student does not see (an entity it dropped) leaves the fact out."""
     acc: dict = {}
-    for t, w in ((tA, WEIGHTS["attr"]), (tB, 1 - WEIGHTS["attr"])):
+    wa = WEIGHTS["attr"] if wa is None else wa
+    for t, w in ((tA, wa), (tB, 1 - wa)):
         a = t.get("attr")
         if not a:
             continue
@@ -258,6 +382,52 @@ def build(windows_path: Path, target_paths: dict[str, list[Path]], tok, spec, vo
                 out.append(f)
         if limit and len(out) >= limit:
             break
+    return out
+
+
+def build_v8(windows_path: Path, v7_paths: dict[str, list[Path]], v8_paths: dict[str, dict[str, list[Path]]],
+             tok, spec, vocab, bank, markers: bool = True, limit: int | None = None) -> list[dict]:
+    """v8 training items: the student windows both teachers labelled (v7's
+    linguistic targets beside the v8 knowledge layer), then the stage 4 and
+    news windows (knowledge only, the DeBERTa teacher's entities: it leads on
+    mentions; UltraBERT's facts on the entities matched by a mention)."""
+    from .teacher_labels import windows as tl_windows
+    rel_id = {r["name"]: r["id"] for r in bank["relations"]}
+    type_id = {t["name"]: t["id"] for t in bank["entity_types"]}
+    out, counts = [], {}
+    for set_name in V8_SETS:
+        if not all(v8_paths.get(t, {}).get(set_name) for t in V8_TEACHERS):
+            continue
+        A8, B8 = (load_targets(v8_paths[t][set_name]) for t in V8_TEACHERS)
+        rw = v8_rel_weight(set_name)
+        n0 = len(out)
+        if set_name == "student":
+            A7, B7 = (load_targets(v7_paths[t]) for t in TEACHERS)
+            src = (json.loads(x) for x in windows_path.read_text().splitlines())
+        else:
+            src = iter(tl_windows(set_name))
+        for w in src:
+            i = w["id"]
+            if i not in A8 or i not in B8 or i.startswith("_"):
+                continue
+            if set_name == "student":
+                if i not in A7 or i not in B7:
+                    continue
+                tA, tB = v8_pair((A7[i], B7[i]), (A8[i], B8[i]))
+            else:
+                ents = B8[i].get("entities") or []
+                w = dict(w, entities=ents)
+                a8 = remap_entities(A8[i], align(A8[i].get("entities") or [], ents))
+                tA, tB = v8_pair(None, (a8, B8[i]))
+            f = window_features(w, tA, tB, tok, spec, vocab, rel_id, type_id, markers,
+                                n_rel=len(bank["relations"]), weights=V8_WEIGHTS, rel_weight=rw)
+            if f is not None:
+                f["v8_set"] = set_name
+                out.append(f)
+            if limit and len(out) - n0 >= limit:
+                break
+        counts[set_name] = len(out) - n0
+    print("v8 student items: " + ", ".join(f"{k} {v:,}" for k, v in counts.items()), flush=True)
     return out
 
 
@@ -328,6 +498,56 @@ def student_features(st_dir: Path, tok, spec, vocab, bank, markers: bool = True,
     return out
 
 
+def student_features_v8(st_dir: Path, tok, spec, vocab, bank, markers: bool = True,
+                        limit: int | None = None, windows: Path | None = None,
+                        name: str = "student-targets", v8_name: str = V8_LABELS,
+                        sets: tuple = V8_SETS) -> list[dict]:
+    """``build_v8``, cached like ``student_features``: v7's targets from
+    ``st_dir/<teacher>/shard-*.pkl`` or the runs repo, the v8 labels from
+    ``st_dir/<v8 teacher>/<set>-shard-*.pkl`` or ``<v8 teacher>/<v8_name>/`` there."""
+    from .student_targets import WINDOWS
+    windows = Path(windows or WINDOWS)
+    want = {t: name for t in TEACHERS} | {t: v8_name for t in V8_TEACHERS}
+    pat = {t: ("shard-*.pkl" if t in TEACHERS else "*-shard-*.pkl") for t in want}
+    local = {t: sorted(p for p in (st_dir / t).glob(pat[t]) if not p.name.endswith(".progress.pkl"))
+             for t in want}
+    if all(local.values()):
+        digests = {t: [(p.name, _sha256(p)) for p in ps] for t, ps in local.items()}
+    else:
+        from huggingface_hub import HfApi
+        from .gold_eval import HF_REPO
+        digests = {}
+        for t, d in want.items():
+            files = [f for f in HfApi().list_repo_tree(HF_REPO, path_in_repo=f"{t}/{d}") if f.path.endswith(".pkl")]
+            digests[t] = sorted((Path(f.path).name, f.lfs.sha256) for f in files)
+    h = hashlib.sha256(json.dumps([spec.hf_id, spec.max_subwords, markers, limit, list(sets),
+                                   vocab.to_json()["labels"], digests, WEIGHTS, V8_WEIGHTS, sorted(BUSINESS),
+                                   REL_SHORT, REL_DEBERTA, FLOOR, "student-v8-1"]).encode())
+    h.update(json.dumps([[r["id"], r["name"]] for r in bank["relations"]]
+                        + [[t["id"], t["name"]] for t in bank["entity_types"]]).encode())
+    h.update(file_digest(windows).encode())
+    path = FEATURES / f"{spec.name}-student8-{h.hexdigest()[:16]}.pkl"
+    USED_CACHES.append(path)
+    if path.exists():
+        with path.open("rb") as fh:
+            return pickle.load(fh)
+    if not all(local.values()):
+        from huggingface_hub import snapshot_download
+        from .gold_eval import HF_REPO
+        hub = st_dir.parent / "hub"
+        snapshot_download(HF_REPO, allow_patterns=[f"{t}/{d}/*" for t, d in want.items()], local_dir=str(hub))
+        local = {t: sorted((hub / t / d).glob(pat[t])) for t, d in want.items()}
+    v7 = {t: local[t] for t in TEACHERS}
+    v8 = {t: {s: [p for p in local[t] if p.name.startswith(f"{s}-shard-")] for s in sets} for t in V8_TEACHERS}
+    out = build_v8(windows, v7, v8, tok, spec, vocab, bank, markers=markers, limit=limit)
+    FEATURES.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    with tmp.open("wb") as fh:
+        pickle.dump(out, fh, protocol=pickle.HIGHEST_PROTOCOL)
+    tmp.rename(path)
+    return out
+
+
 # ── collate: targets on the batch's own layout ──────────────────────
 def kd_collate(items: list[dict], b: dict, vocab) -> dict:
     """Dense target tensors for a collated (and label-collated) batch."""
@@ -341,7 +561,7 @@ def kd_collate(items: list[dict], b: dict, vocab) -> dict:
         C = len(vocab.labels[SIZES.get(h, "ner")]) if h != "ent" else 13
         t = torch.zeros(B, W, C)
         for j, x in enumerate(items):
-            if "kd" not in x:
+            if h not in x.get("kd", {}):
                 continue
             idx, pr = x["kd"][h]
             n = idx.shape[0]
@@ -349,7 +569,7 @@ def kd_collate(items: list[dict], b: dict, vocab) -> dict:
         out[f"kd_{h}"] = t
     t = torch.zeros(B, W, W + 1)
     for j, x in enumerate(items):
-        if "kd" in x:
+        if "arc" in x.get("kd", {}):
             idx, pr = x["kd"]["arc"]
             n = idx.shape[0]
             keep = idx <= W
@@ -359,7 +579,7 @@ def kd_collate(items: list[dict], b: dict, vocab) -> dict:
     C = len(vocab.labels["dep"])
     t, m = torch.zeros(B, W, C), torch.zeros(B, W, dtype=torch.bool)
     for j, x in enumerate(items):
-        if "kd" in x:
+        if "deprel" in x.get("kd", {}):
             li, lp, ok = x["kd"]["deprel"]
             n = li.shape[0]
             t[j, :n].scatter_add_(1, torch.from_numpy(li.astype(np.int64)), torch.from_numpy(lp))
@@ -367,14 +587,14 @@ def kd_collate(items: list[dict], b: dict, vocab) -> dict:
     out["kd_deprel"], out["kd_deprel_mask"] = t, m
     t, m = torch.zeros(B, W), torch.zeros(B, W, dtype=torch.bool)
     for j, x in enumerate(items):
-        if "kd" in x:
+        if "srl_pred" in x.get("kd", {}):
             p, ok = x["kd"]["srl_pred"]
             t[j, :len(p)], m[j, :len(p)] = torch.from_numpy(p), torch.from_numpy(ok)
     out["kd_srl_pred"], out["kd_srl_pred_mask"] = t, m
     C = len(vocab.labels["srl"])
     rows = []
     for x in items:
-        for fr in (x["kd"]["srl"] if "kd" in x else [None] * len(x["frames"])):
+        for fr in (x["kd"]["srl"] if "srl" in x.get("kd", {}) else [None] * len(x["frames"])):
             r = torch.zeros(W, C)
             for s, idx, pr in fr or []:
                 n = idx.shape[0]
@@ -385,7 +605,7 @@ def kd_collate(items: list[dict], b: dict, vocab) -> dict:
     t, m = torch.zeros(B, S, C), torch.zeros(B, S, dtype=torch.bool)
     t2 = torch.zeros(B, S, len(vocab.labels["sentiment"]))
     for j, x in enumerate(items):
-        if "kd" in x:
+        if "cls" in x.get("kd", {}):
             c = x["kd"]["cls"]
             t[j, :len(c)] = torch.from_numpy(c)
             t2[j, :len(c)] = torch.from_numpy(x["kd"]["sentiment"])
