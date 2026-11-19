@@ -1147,6 +1147,11 @@ POST_JOBS = {
                   " > /content/prep-$k-retry$t.log 2>&1; done; done;"
                   " grep -hE 'prep done|skipped|Error' /content/prep-*.log | cut -c1-400;"
                   " python -m v6.train.verifier3 prep --run {ev} --data verifier_v3full.json --out-run {ev}-ver3f --shards 2 --merge --upload",
+    # v8 tiny student's V3-form verifier: V3f's data, lists and settings on the student's frozen base, a fresh
+    # adapter and head (a student has no V1c-form verifier to start from)
+    "ver3s": "python -m v6.train.verifier3 train --run {ev} --out-run {ev}-ver3s --data verifier_v3full.json"
+             " --lists-from ultrabert-380m-v8p3-d123 --lists-run ultrabert-380m-v8p3-d123-ver3 --warm none"
+             " --candidates 760000 --upload",
     # plan r4 stage 6: v8 teacher labels, probe on both teachers: one process on a spread of each set, then two
     # processes side by side (throughput and memory decide the processes per VM and the VMs)
     "tlprobe": "for R in ultrabert-380m-v8p3-d123 deberta-v3-large-v8p3-d123; do"

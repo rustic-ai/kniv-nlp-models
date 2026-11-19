@@ -64,8 +64,11 @@ LISTS = "verifier_v3_lists.json"
 
 
 def lists_name(args) -> str:
-    """The list file of ``args.run`` (UltraBERT d123's keeps its first name)."""
-    return LISTS if getattr(args, "run", RUN) == RUN else f"verifier_v3_lists-{args.run}.json"
+    """The list file of ``args.run``, or of ``--lists-from`` (a student reads a
+    teacher's lists: candidates are record entity indices, so they do not
+    depend on the tokenizer). UltraBERT d123's keeps its first name."""
+    r = getattr(args, "lists_from", None) or getattr(args, "run", RUN)
+    return LISTS if r == RUN else f"verifier_v3_lists-{r}.json"
 
 
 def v1c_of(args) -> str:
@@ -694,7 +697,10 @@ def train(args) -> int:
           + ", ".join(f"{s} {sum(1 for p in ps for x in p['slots'] if x['key'] is not None):,} kept candidates "
                       f"in {len(ps):,} passes" for s, ps in held.items()), flush=True)
     model = Verifier3(base, r=args.rank, n_out=len(verdicts)).to(device)
-    model.warm_start(_v1c_ck(args))
+    if args.warm == "v1c":
+        model.warm_start(_v1c_ck(args))
+    else:
+        print("fresh adapter and head (no warm start)", flush=True)
     opt = torch.optim.AdamW([{"params": list(model.ver.parameters()), "lr": args.lr},
                              {"params": list(model.head.parameters()), "lr": args.head_lr}], weight_decay=0.01)
     w = torch.tensor([1.0, 1.0, args.neg_weight] + [args.hedge_weight] * (len(verdicts) - 3), device=device)
@@ -715,7 +721,7 @@ def train(args) -> int:
         return res
     res = evaluate()                     # step 0: the warm start
     curve.append({"seen": 0, **res})
-    print(f"eval 0 (warm start, V1c's adapter and head): {json.dumps({k: round(v, 4) for k, v in res.items()})}", flush=True)
+    print(f"eval 0 ({'warm start, V1c' if args.warm == 'v1c' else 'fresh'}'s adapter and head): {json.dumps({k: round(v, 4) for k, v in res.items()})}", flush=True)
     order: list = []
     buf: list = []
     if args.probe:          # the worst batches first: the longest training records' passes, longest popped first
@@ -779,7 +785,8 @@ def train(args) -> int:
                 best = res["auc_expressed"]
                 torch.save({"form": "v3", "ver": model.ver.state_dict(), "head": model.head.state_dict(),
                             "base_run": args.run, "rank": args.rank, "step": step, "seen": seen, "eval": res,
-                            "data": args.data, "verdicts": verdicts, "budget": args.budget, "cap": args.cap},
+                            "data": args.data, "lists_from": getattr(args, "lists_from", None) or args.run,
+                            "warm": args.warm, "verdicts": verdicts, "budget": args.budget, "cap": args.cap},
                            out / "verifier.pt")
             (out / "curve.json").write_text(json.dumps(curve))
             (out / "status.json").write_text(json.dumps({"state": "running", "step": step, "seen": seen,
@@ -822,18 +829,21 @@ def smoke(args) -> int:
     from .verifier import Verifier, collate as vcollate
     device = torch.device(args.device or "cpu")
     base, tok, bank, recs = _setup(args, device)
-    ck = _v1c_ck(args)
+    fresh = args.warm == "none"
+    ck = None if fresh else _v1c_ck(args)
     ok = True
 
     def check(name, cond):
         nonlocal ok
         print(("PASS " if cond else "FAIL ") + name, flush=True)
         ok &= bool(cond)
-    m3 = Verifier3(base, r=ck["rank"], n_out=len(VERDICTS_K)).to(device)
-    m3.warm_start(ck)
-    m1 = Verifier(base, r=ck["rank"], n_out=len(VERDICTS_K)).to(device)
-    m1.ver.load_state_dict(ck["ver"]); m1.head.load_state_dict(ck["head"])
-    m3.eval(); m1.eval()
+    m3 = Verifier3(base, r=args.rank if fresh else ck["rank"], n_out=len(VERDICTS_K)).to(device)
+    if not fresh:
+        m3.warm_start(ck)
+        m1 = Verifier(base, r=ck["rank"], n_out=len(VERDICTS_K)).to(device)
+        m1.ver.load_state_dict(ck["ver"]); m1.head.load_state_dict(ck["head"])
+        m1.eval()
+    m3.eval()
     rs = [r for r in recs if r["split"] == "train" and not r.get("participants")][:30]
     diffs, n = [], 0
     with torch.no_grad():
@@ -848,17 +858,29 @@ def smoke(args) -> int:
                 ps_w = [dict(p) for p in ps]
                 # the window form: rebuild with the chunk cap at 0
                 ps_w = build_passes(r, [dict(c, key=(r["id"], j))], tok, bank, budget=448, cap=0)
-                if not ps_w:
+                if not ps_w or fresh:
                     continue
                 same = ps_w[0]["ids"] == e["ids"]
                 a = m1(vcollate([e], tok.pad_token_id, device))
                 b3 = m3(collate(ps_w, tok.pad_token_id, device))
                 diffs.append((same, float((a - b3).abs().max())))
                 n += 1
-    check(f"one candidate, window form: input identical to V1c's on {sum(s for s, _ in diffs)}/{len(diffs)}",
-          all(s for s, _ in diffs))
-    check(f"one candidate, window form: logits = V1c's, max diff {max(d for _, d in diffs):.2e}",
-          max(d for _, d in diffs) < 1e-3)
+    if not fresh:
+        check(f"one candidate, window form: input identical to V1c's on {sum(s for s, _ in diffs)}/{len(diffs)}",
+              all(s for s, _ in diffs))
+        check(f"one candidate, window form: logits = V1c's, max diff {max(d for _, d in diffs):.2e}",
+              max(d for _, d in diffs) < 1e-3)
+    else:
+        ex = load_lists(args)
+        n_ex = sum(len(v) for v in ex.values())
+        ids = {r["id"] for r in recs}
+        check(f"teacher lists readable: {n_ex:,} unlabelled candidates, {len(set(ex) & ids):,}/{len(ex):,} record ids in the data",
+              n_ex > 0 and len(set(ex) & ids) > 0.9 * len(ex))
+        dup = {k for k, v in Counter(r["id"] for r in recs).items() if v > 1}     # train drops these ids' lists
+        bad = sum(1 for r in recs if r["id"] in ex and r["id"] not in dup for e in ex[r["id"]]
+                  if max(e["h"], e["t"]) >= len(r["entities"]))
+        check(f"teacher list entity indices inside their records ({bad} out of range; {len(dup):,} shared ids left out)",
+              bad == 0)
     # a candidate alone and in a batch; lists with several candidates
     r = next(r for r in rs if len(r["cands"]) >= 6)
     cands = [dict(c, key=(r["id"], j)) for j, c in enumerate(r["cands"]) if not c.get("swap")]
@@ -926,6 +948,9 @@ def main() -> int:
     ap.add_argument("--hedge-weight", type=float, default=1.5)
     ap.add_argument("--seed", type=int, default=13)
     ap.add_argument("--upload", action="store_true")
+    ap.add_argument("--warm", choices=["v1c", "none"], default="v1c",
+                    help="train: start from the run's V1c-form verifier, or a fresh adapter and head (students)")
+    ap.add_argument("--lists-from", help="the run whose lists (and soft targets) to train on (default --run)")
     a = ap.parse_args()
     if a.cmd == "prep":
         return prep(a)
