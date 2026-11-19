@@ -1108,7 +1108,7 @@ class V6Model(nn.Module):
                  srl_pred_hidden: int = 0, srl_ctx: int = 0, linker: int = 0,
                  ner_lstm: int = 0, rel_xattn_layers: int = 2, coref_adapter: int = 0,
                  last_attn_only: bool = False, early_fusion: int = 0, ent_adapter: int = 0,
-                 link_aux: int = 0):
+                 link_aux: int = 0, type_labels: bool = False):
         super().__init__()
         # Early fusion (v8 W5 ablation): up to ``early_fusion`` tokens of the
         # schema's relation names appended to each item's marker-pass text,
@@ -1254,6 +1254,17 @@ class V6Model(nn.Module):
         # read labels moves neither the marker pass nor the plain pass.
         self.label_lora = (RelationAdapter(self.encoder, label_adapter)
                            if phase2 and label_adapter else None)
+        # Entity-type label texts through a label path of their own (v8
+        # students): a copy of the label encoder and adapter, seeded from the
+        # init's and kept frozen, so relation descriptions can retrain the
+        # shared path while span typing keeps the init's type embeddings.
+        self.type_label_enc = self.type_label_lora = None
+        if type_labels:
+            if self.label_lora is None:
+                raise ValueError("type_labels needs a label adapter")
+            import copy
+            self.type_label_enc = copy.deepcopy(self.label_enc)
+            self.type_label_lora = RelationAdapter(self.encoder, label_adapter)
         # Coreference through its own adapter (v7 students): the coreference
         # head reads a second encoder pass, so it can adapt the encoder while
         # every other head keeps the plain pass bit-identical. Starts as the
@@ -1408,8 +1419,8 @@ class V6Model(nn.Module):
     def _ent_layers(self, batch: dict):
         """The entity adapter's encoder pass, every other adapter off (needs
         gradient checkpointing off, as ``_coref_layers``)."""
-        others = [a for a in (self.rel_lora, self.legacy_lora, self.label_lora, self.coref_lora)
-                  if a is not None]
+        others = [a for a in (self.rel_lora, self.legacy_lora, self.label_lora, self.coref_lora,
+                              self.type_label_lora) if a is not None]
         prev = [a.on for a in others]
         for a in others:
             a.on = False
@@ -1428,8 +1439,8 @@ class V6Model(nn.Module):
         """The coreference adapter's encoder pass, with every other adapter
         off. Not safe under gradient checkpointing (the switch is off again
         by the time backward recomputes the forward)."""
-        others = [a for a in (self.rel_lora, self.legacy_lora, self.label_lora, self.ent_lora)
-                  if a is not None]
+        others = [a for a in (self.rel_lora, self.legacy_lora, self.label_lora, self.ent_lora,
+                              self.type_label_lora) if a is not None]
         prev = [a.on for a in others]
         for a in others:
             a.on = False
@@ -1527,49 +1538,51 @@ class V6Model(nn.Module):
             if self.rel_lora is not None and not self.rel_lora.sticky:
                 self.rel_lora.on = False
 
-    def label_embeddings(self, ids: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+    def label_embeddings(self, ids: torch.Tensor, mask: torch.Tensor, kind: str = "rel") -> torch.Tensor:
         """Label texts to ``[K, label_dim]``. In evaluation (eval mode, no
         gradient) a label set's embeddings are computed once and reused: a
         schema is fixed while it is evaluated, and re-encoding every label
         for every batch made an evaluation outlast the run's heartbeat."""
+        if kind == "type" and self.type_label_lora is None:
+            kind = "rel"
         if self.training or torch.is_grad_enabled():
-            return self._label_embeddings(ids, mask)
+            return self._label_embeddings(ids, mask, kind)
         import hashlib
-        key = hashlib.sha1(ids.detach().cpu().numpy().tobytes()
+        key = hashlib.sha1(kind.encode() + ids.detach().cpu().numpy().tobytes()
                            + mask.detach().cpu().numpy().tobytes()
                            + str(tuple(ids.shape)).encode()).hexdigest()
         cache = self.__dict__.setdefault("_label_cache", {})
         if key not in cache:
             if len(cache) >= 256:        # bounded: one entry per schema would otherwise
                 cache.clear()            # grow without limit over many varied schemas
-            cache[key] = self._label_embeddings(ids, mask)
+            cache[key] = self._label_embeddings(ids, mask, kind)
         return cache[key]
 
-    def _label_embeddings(self, ids: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+    def _label_embeddings(self, ids: torch.Tensor, mask: torch.Tensor, kind: str = "rel") -> torch.Tensor:
         """The label pass in up to three length buckets, each trimmed to its
         longest text: label texts are padded to the longest in the batch, and
         31-47% of the label tokens in a short-text batch were padding. Same
         embeddings (attention masks the padding), fewer tokens."""
         K = ids.shape[0]
         if K < 8:
-            return self._label_embeddings_one(ids, mask)
+            return self._label_embeddings_one(ids, mask, kind)
         pos = torch.arange(1, mask.shape[1] + 1, device=mask.device)
         lens = (mask.ne(0) * pos).amax(1).clamp(min=1).tolist()
         groups = _length_buckets(lens)
         if len(groups) == 1 and max(lens) == mask.shape[1]:
-            return self._label_embeddings_one(ids, mask)
+            return self._label_embeddings_one(ids, mask, kind)
         outs, order = [], []
         for g in groups:
             L = max(lens[i] for i in g)
             idx = torch.as_tensor(g, device=ids.device)
-            outs.append(self._label_embeddings_one(ids[idx, :L], mask[idx, :L]))
+            outs.append(self._label_embeddings_one(ids[idx, :L], mask[idx, :L], kind))
             order.extend(g)
         emb = torch.cat(outs)
         inv = torch.empty(K, dtype=torch.long, device=ids.device)
         inv[torch.as_tensor(order, device=ids.device)] = torch.arange(K, device=ids.device)
         return emb[inv]
 
-    def _label_embeddings_one(self, ids: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+    def _label_embeddings_one(self, ids: torch.Tensor, mask: torch.Tensor, kind: str = "rel") -> torch.Tensor:
         """The label pass: label texts through the encoder into ``[K,
         label_dim]``. At inference a schema's embeddings are computed once and
         passed as ``batch["rel_label_emb"]``.
@@ -1579,6 +1592,8 @@ class V6Model(nn.Module):
         serves the marker pass alone, so learning label embeddings cannot
         move the pair features. Otherwise the texts go through the adapter
         too."""
+        if kind == "type" and self.type_label_lora is not None:
+            return self._label_lora_pass(ids, mask, self.type_label_lora, self.type_label_enc)
         if self.label_lora is not None:
             return self._label_lora_pass(ids, mask)
         if self.label_plain:
@@ -1614,13 +1629,16 @@ class V6Model(nn.Module):
             self.legacy_lora.on, self.rel_lora.on = False, prev
         return logits
 
-    def _label_lora_pass(self, ids, mask):
+    def _label_lora_pass(self, ids, mask, lora=None, enc=None):
         """Label texts through the label adapter alone (the relation and
         legacy adapters off), with gradient, and without gradient
         checkpointing: a recomputation in backward would see whichever
         adapters are on by then. Label texts are short, so storing their
         activations is cheap."""
-        adapters = [a for a in (self.rel_lora, self.legacy_lora) if a is not None]
+        lora = lora if lora is not None else self.label_lora
+        enc = enc if enc is not None else self.label_enc
+        adapters = [a for a in (self.rel_lora, self.legacy_lora, self.label_lora, self.type_label_lora)
+                    if a is not None and a is not lora]
         prev = [(a.on, a.sticky) for a in adapters]
         ckpt = [(m, m.gradient_checkpointing) for m in self.encoder.modules()
                 if hasattr(m, "gradient_checkpointing")]
@@ -1628,16 +1646,16 @@ class V6Model(nn.Module):
             a.on, a.sticky = False, False
         for m, _ in ckpt:
             m.gradient_checkpointing = False
-        self.label_lora.on = True
+        lora.on = True
         try:
             out = self.encoder(input_ids=ids, attention_mask=mask)
         finally:
-            self.label_lora.on = False
+            lora.on = False
             for a, (on, st) in zip(adapters, prev):
                 a.on, a.sticky = on, st
             for m, v in ckpt:
                 m.gradient_checkpointing = v
-        return self.label_enc(out.last_hidden_state, mask)
+        return enc(out.last_hidden_state, mask)
 
     def _marker_heads(self, plain_layers, batch: dict, o: dict) -> dict:
         """Marker mode: the entity head reads the plain pass (entities must be
@@ -1670,7 +1688,7 @@ class V6Model(nn.Module):
         if want_span:
             temb = batch.get("type_label_emb")
             if temb is None:
-                temb = self.label_embeddings(batch["type_label_ids"], batch["type_label_mask"])
+                temb = self.label_embeddings(batch["type_label_ids"], batch["type_label_mask"], "type")
             o["span"] = self.span(self._words(ent_layers, "ent_span", first), batch, temb)
             o["_anchor"] = o["span"].sum() * 0.0
         if "rm_input_ids" in batch and bool(batch["rm_ok"].all()):

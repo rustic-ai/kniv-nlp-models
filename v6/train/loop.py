@@ -380,6 +380,15 @@ def _load_init(model, init: str, vocab: Vocab, relation: str = "drop",
         state = {k: v for k, v in state.items() if k in own}
         if dropped:
             print(f"--init-partial: {len(dropped)} tensors of heads this model lacks dropped", flush=True)
+    if getattr(model, "type_label_lora", None) is not None \
+            and not any(k.startswith("type_label_") for k in state):
+        # The entity-type label path starts as a copy of the init's label
+        # encoder and adapter (frozen afterwards: span typing keeps them).
+        state = dict(state)
+        for k in [k for k in state if k.startswith(("label_enc.", "label_lora."))]:
+            state["type_" + k] = state[k]
+        print("--type-labels: entity-type label path seeded from the init's label encoder and adapter",
+              flush=True)
     missing, unexpected = model.load_state_dict(state, strict=False)
     # What --init actually supplied: the optimiser gives only the rest the
     # new-head learning rate.
@@ -389,7 +398,8 @@ def _load_init(model, init: str, vocab: Vocab, relation: str = "drop",
                                                       "mix.ent.", "rel_lora.", "label_enc.",
                                                       "legacy_", "span.", "mix.ent_span.",
                                                       "label_lora.", "attr.", "coref_lora.",
-                                                      "ent_lora.", "link_aux."))]
+                                                      "ent_lora.", "link_aux.",
+                                                      "type_label_"))]
     if fresh or unexpected:
         raise SystemExit(f"--init does not fit this model: missing {fresh[:5]}, "
                          f"unexpected {unexpected[:5]}")
@@ -669,6 +679,11 @@ def main() -> int:
     ap.add_argument("--coref-adapter", type=int, default=0, metavar="R",
                     help="a rank-R LoRA for a coreference-only encoder pass (needs "
                          "--grad-checkpointing off): the other heads keep the plain pass")
+    ap.add_argument("--type-labels", action="store_true",
+                    help="entity-type label texts through their own copy of the label encoder "
+                         "and adapter, seeded from --init and kept frozen: relation descriptions "
+                         "retrain the shared label path, span typing keeps the init's (needs "
+                         "--label-adapter)")
     ap.add_argument("--ent-adapter", type=int, default=0, metavar="R",
                     help="a rank-R LoRA for an entity-span encoder pass (span head and linker; "
                          "needs --grad-checkpointing off): the other heads keep the plain pass")
@@ -980,7 +995,7 @@ def main() -> int:
                     ner_lstm=args.ner_lstm, rel_xattn_layers=args.rel_xattn_layers,
                     coref_adapter=args.coref_adapter, ent_adapter=args.ent_adapter,
                     link_aux=args.link_aux, last_attn_only=args.last_attn_only,
-                    early_fusion=args.early_fusion).to(device)
+                    early_fusion=args.early_fusion, type_labels=args.type_labels).to(device)
     if args.coref_adapter and spec.grad_checkpointing:
         raise SystemExit("--coref-adapter needs --grad-checkpointing off")
     if args.ent_adapter and spec.grad_checkpointing:
@@ -1270,6 +1285,7 @@ def main() -> int:
                                  "ent_adapter": args.ent_adapter, "link_aux": args.link_aux,
                                  "last_attn_only": args.last_attn_only,
                                  "early_fusion": args.early_fusion,
+                                 "type_labels": args.type_labels,
                                  "word_pool": args.word_pool,
                                  "attr_head": args.attr_head,
                                  "kg_holdout": hold_ids,
