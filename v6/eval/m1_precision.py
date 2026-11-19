@@ -413,7 +413,7 @@ def combine(name: str, specs: list[str], tag: str = "-n500") -> int:
 
 
 def equal(run: str, judge_name: str, version: str, boot: int = 2000, pool: list[str] | None = None,
-          vs: list[tuple[str, str]] | None = None) -> int:
+          vs: list[tuple[str, str]] | None = None, base_cfg: str | None = None) -> int:
     """Each configuration at the first one's operating point: judged precision
     at its pooled recall and recall at its precision (each run's margin cut
     swept over its own judged facts), a paired bootstrap at equal recall with
@@ -425,6 +425,8 @@ def equal(run: str, judge_name: str, version: str, boot: int = 2000, pool: list[
     P = pickle.loads((OUT / f"preds-{run}.pkl").read_bytes())
     L = json.loads(labels_path(run, judge_name, version).read_text())
     cfgs, texts = L["configs"], L["texts"]
+    if base_cfg:                         # another config's operating point as the baseline
+        cfgs = [base_cfg] + [c for c in cfgs if c != base_cfg]
     keep = np.array([i for i, t in enumerate(texts) if t["judged"]])
     rows = {c: [] for c in cfgs}
     total = 0
@@ -511,6 +513,7 @@ def main() -> int:
     ap.add_argument("--runs", help="combine: label=run,... (baseline first), each run's --tag file")
     ap.add_argument("--pool", help="equal: configs whose facts make the frozen pool (default: all)")
     ap.add_argument("--vs", help="equal: extra paired comparisons, a:b,...")
+    ap.add_argument("--base", help="equal: the baseline config (default: the first)")
     ap.add_argument("--judge", default="astra")
     ap.add_argument("--tag", default="", help="predict / rescore: suffix of the predictions file")
     ap.add_argument("--base-tag", default="-merge", help="rescore: the file whose first config is the baseline")
@@ -527,7 +530,7 @@ def main() -> int:
         return combine(a.run, a.runs.split(","), a.tag or "-n500")
     if a.cmd == "equal":
         return equal(a.run, a.judge, a.version, pool=a.pool.split(",") if a.pool else None,
-                     vs=[tuple(x.split(":")) for x in a.vs.split(",")] if a.vs else None)
+                     vs=[tuple(x.split(":")) for x in a.vs.split(",")] if a.vs else None, base_cfg=a.base)
     a.run = set_key(a.run, a.set)      # every later step reads files by slice
     if a.tag and a.cmd in ("judge", "score"):
         a.run += a.tag                 # a tagged predictions file judged as its own set
