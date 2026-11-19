@@ -1152,6 +1152,14 @@ POST_JOBS = {
     "ver3s": "python -m v6.train.verifier3 train --run {ev} --out-run {ev}-ver3s --data verifier_v3full.json"
              " --lists-from ultrabert-380m-v8p3-d123 --lists-run ultrabert-380m-v8p3-d123-ver3 --warm none"
              " --candidates 760000 --upload",
+    # the student verifier, second try: the adapter started from the student's relation adapter (V1's start),
+    # at V3f's learning rates and at 4x them (a fresh head; ver3s plateaued at 0.756)
+    "ver3s2": "python -m v6.train.verifier3 train --run {ev} --out-run {ev}-ver3sr --data verifier_v3full.json"
+              " --lists-from ultrabert-380m-v8p3-d123 --lists-run ultrabert-380m-v8p3-d123-ver3 --warm rel"
+              " --candidates 760000 --upload;"
+              " python -m v6.train.verifier3 train --run {ev} --out-run {ev}-ver3sr4 --data verifier_v3full.json"
+              " --lists-from ultrabert-380m-v8p3-d123 --lists-run ultrabert-380m-v8p3-d123-ver3 --warm rel"
+              " --lr 2e-4 --head-lr 8e-4 --candidates 760000 --upload",
     # plan r4 stage 6: v8 teacher labels, probe on both teachers: one process on a spread of each set, then two
     # processes side by side (throughput and memory decide the processes per VM and the VMs)
     "tlprobe": "for R in ultrabert-380m-v8p3-d123 deberta-v3-large-v8p3-d123; do"

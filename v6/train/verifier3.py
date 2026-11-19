@@ -699,6 +699,12 @@ def train(args) -> int:
     model = Verifier3(base, r=args.rank, n_out=len(verdicts)).to(device)
     if args.warm == "v1c":
         model.warm_start(_v1c_ck(args))
+    elif args.warm == "rel":                 # V1's start: the adapter as the run's relation pass, a fresh head
+        rl = base.rel_lora
+        st = {f"A.{k}": v for k, v in rl.A.items()}
+        st.update({f"B.{k}": v for k, v in rl.B.items()})
+        model.ver.load_grown(st, "")
+        print(f"adapter started from {args.run}'s relation adapter, fresh head", flush=True)
     else:
         print("fresh adapter and head (no warm start)", flush=True)
     opt = torch.optim.AdamW([{"params": list(model.ver.parameters()), "lr": args.lr},
@@ -721,7 +727,7 @@ def train(args) -> int:
         return res
     res = evaluate()                     # step 0: the warm start
     curve.append({"seen": 0, **res})
-    print(f"eval 0 ({'warm start, V1c' if args.warm == 'v1c' else 'fresh'}'s adapter and head): {json.dumps({k: round(v, 4) for k, v in res.items()})}", flush=True)
+    print(f"eval 0 ({ {'v1c': 'warm start, V1c', 'rel': 'relation adapter', 'none': 'fresh'}[args.warm]}'s adapter and head): {json.dumps({k: round(v, 4) for k, v in res.items()})}", flush=True)
     order: list = []
     buf: list = []
     if args.probe:          # the worst batches first: the longest training records' passes, longest popped first
@@ -948,8 +954,9 @@ def main() -> int:
     ap.add_argument("--hedge-weight", type=float, default=1.5)
     ap.add_argument("--seed", type=int, default=13)
     ap.add_argument("--upload", action="store_true")
-    ap.add_argument("--warm", choices=["v1c", "none"], default="v1c",
-                    help="train: start from the run's V1c-form verifier, or a fresh adapter and head (students)")
+    ap.add_argument("--warm", choices=["v1c", "rel", "none"], default="v1c",
+                    help="train: start from the run's V1c-form verifier, from its relation adapter (fresh head), "
+                         "or a fresh adapter and head (students)")
     ap.add_argument("--lists-from", help="the run whose lists (and soft targets) to train on (default --run)")
     a = ap.parse_args()
     if a.cmd == "prep":
