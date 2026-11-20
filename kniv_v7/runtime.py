@@ -392,7 +392,7 @@ class Kniv:
     same graphs."""
 
     def __init__(self, path, backend=None, int8: bool = False, providers=None,
-                 variant: str | None = None):
+                 variant: str | None = None, verifier: bool = True):
         self.path = Path(path)
         self.meta = json.loads((self.path / "onnx" / "onnx_meta.json").read_text())
         self.labels = self.meta["labels"]
@@ -419,6 +419,23 @@ class Kniv:
         self.entity_coref = self.cal.get("entity_coref", "all")
         self.span_offset = float(self.cal.get("span_offset", 0.0))
         self._label_cache: dict[tuple, np.ndarray] = {}
+        self._rd = set(rd)
+        # Entity types through their own label graph where the model has one (v8).
+        self.type_graph = "type_label" if "type_label" in self.meta["graphs"] else "label"
+        # v8: the fact verifier, where the release has one. It decides the
+        # relations it was trained on (candidates down to ``floor`` under the
+        # bar, kept at P >= ``threshold``), may veto Re-DocRED's relations in
+        # prose below ``veto`` (0: off), and filters schema-free facts at
+        # ``open_threshold``. Settings: calibration.json's "verifier".
+        vc = self.cal.get("verifier") or {}
+        self.ver_threshold = float(vc.get("threshold", 0.6))
+        self.ver_floor = float(vc.get("floor", 3.0))
+        self.ver_veto = float(vc.get("veto", 0.05))
+        self.open_threshold = float(vc.get("open_threshold", 0.2))
+        self.verifier = None
+        if verifier and (self.path / "onnx" / "verifier_meta.json").exists():
+            from .verifier import Verifier
+            self.verifier = Verifier(self)
 
     def run(self, name, **x):
         return self.backend.run(name, **x)
@@ -436,7 +453,10 @@ class Kniv:
             r = self.window(w, list(relations), entity_types, linguistic or open_facts, top or self.top)
             if open_facts:
                 from .open_facts import decode
-                r["open_facts"] = self.nearest_relations(decode(r), list(relations))
+                facts = decode(r)
+                if self.verifier is not None:
+                    facts = self.verify_open(w, facts, self.open_threshold)
+                r["open_facts"] = self.nearest_relations(facts, list(relations))
                 if not linguistic:
                     for k in ("words", "ner", "srl", "sentence_layers", "coref"):
                         r.pop(k, None)
@@ -603,13 +623,13 @@ class Kniv:
         mem[key] = R
         return R
 
-    def label_emb(self, texts: list[str]) -> np.ndarray:
-        key = tuple(texts)
+    def label_emb(self, texts: list[str], graph: str = "label") -> np.ndarray:
+        key = (graph,) + tuple(texts)
         if key not in self._label_cache:
             if len(self._label_cache) >= 256:
                 self._label_cache.clear()
             ids, mask = self.tok.labels(texts)
-            self._label_cache[key] = self.run("label", label_ids=ids, label_mask=mask)[0]
+            self._label_cache[key] = self.run(graph, label_ids=ids, label_mask=mask)[0]
         return self._label_cache[key]
 
     def entities(self, o, tokens, sp, sent, wm, W, coref, entity_types) -> list[dict]:
@@ -622,7 +642,7 @@ class Kniv:
             if cands:
                 # "entity type: <name>. <description>", as the span head trained
                 # (no description: the name alone)
-                temb = self.label_emb([type_text(t) for t in entity_types])
+                temb = self.label_emb([type_text(t) for t in entity_types], self.type_graph)
                 lg = self.run("span", span_words=o["span_words"],
                               start=np.asarray([s for s, _ in cands], dtype=np.int64),
                               end=np.asarray([e for _, e in cands], dtype=np.int64), type_emb=temb)[0]
@@ -698,13 +718,52 @@ class Kniv:
             pair_t=np.asarray([t for _, t in pairs], dtype=np.int64), label_emb=temb)
         off = np.array([self.rel_offsets.get(r["name"], -self.unseen_offset) for r in relations])
         facts, keep = [], []
+        ver = self.verifier
+        names = [r["name"] for r in relations]
+        veto_rd = not parts                       # Re-DocRED's relations in prose: the margin decides
+        veto_on = veto_rd and self.ver_veto > 0
+        decide = [ver is not None and n in ver.trained and not (veto_rd and n in self._rd) for n in names]
+        vetoable = [ver is not None and veto_on and n in self._rd and n in ver.trained for n in names]
+        vc = []                                   # (pair index, relation index, margin, vetoable)
         for pi, ((h, t), row) in enumerate(zip(pairs, logits)):
             m = row[1:] - (row[0] + self.zs_offset) + off
-            for k in np.argsort(-m, kind="stable")[:top]:
+            order = np.argsort(-m, kind="stable")
+            if ver is not None:
+                for k in [k for k in order if decide[k]][:top]:
+                    if m[k] > -self.ver_floor:
+                        vc.append((pi, int(k), float(m[k]), False))
+                for k in order[:top]:
+                    if vetoable[k] and m[k] > 0:
+                        vc.append((pi, int(k), float(m[k]), True))
+                order = [k for k in order if not decide[k] and not vetoable[k]]
+            for k in order[:top]:
                 if m[k] > 0:
                     facts.append({"head": h, "relation": relations[k]["name"], "tail": t,
                                   "margin": round(float(m[k]), 3)})
                     keep.append((pi, int(k)))
+        verdicts = {}
+        if vc:
+            rec = {"tokens": tokens, "sentence_spans": [list(x) for x in sp], "speakers": w.get("sentence_speakers"),
+                   "participants": parts, "entities": [[tuple(int(x) for x in m) for m in ms] for ms in spans],
+                   "names": [n["text"] for n in nodes]}
+            got = ver.score(rec, [(pairs[pi][0], pairs[pi][1], names[k]) for pi, k, _, _ in vc])
+            lt = float(np.log(self.ver_threshold) - np.log1p(-self.ver_threshold))
+            lv = float(np.log(self.ver_veto) - np.log1p(-self.ver_veto)) if self.ver_veto > 0 else 0.0
+            for (pi, k, m, veto), v in zip(vc, got):
+                p = None
+                if v is not None:
+                    p = 1 - v[1]
+                    q = min(max(p, 1e-6), 1 - 1e-6)
+                    lo = float(np.log(q) - np.log1p(-q))
+                    m = min(m, lo - lv) if veto else lo - lt
+                if m > 0:
+                    h, t = pairs[pi]
+                    f = {"head": h, "relation": names[k], "tail": t, "margin": round(m, 3)}
+                    if p is not None:
+                        f["verifier"] = round(p, 4)
+                        verdicts[len(facts)] = v
+                    facts.append(f)
+                    keep.append((pi, k))
         if facts:
             pol, mod, hold, tim = self.run(
                 "attr", pair=pair[[p for p, _ in keep]], labels=labels[[k for _, k in keep]], ent=entv)
@@ -713,4 +772,48 @@ class Kniv:
                 f["modality"] = MODALITIES[int(b.argmax())]
                 f["holder"] = None if c.argmax() == 0 else int(c.argmax()) - 1
                 f["time"] = None if d.argmax() == 0 else int(d.argmax()) - 1
+            from .verifier import VERDICTS, verdict_attributes
+            for j, v in verdicts.items():         # a verified fact: polarity and modality from its verdict
+                facts[j]["polarity"], facts[j]["modality"] = verdict_attributes(v)
+                facts[j]["verdict"] = VERDICTS[int(np.argmax(v))]
         return nodes, facts
+
+    def verify_open(self, w: dict, facts: list[dict], threshold: float | None = None) -> list[dict]:
+        """Schema-free facts through the verifier, each as ``subject |
+        predicate | object`` with its arguments found by their words; sets
+        ``verifier`` (None: does not fit) and, from the verdict, negative
+        polarity and ``hedged``; returns those at or above ``threshold``."""
+        low = [x.lower() for x in w["tokens"]]
+        idx, ents, enames = {}, [], []
+
+        def ent(ms):
+            key = tuple(sorted(ms))
+            if key not in idx:
+                spans_ = []
+                for m_ in ms:
+                    mt = m_.lower().split()
+                    spans_ += [(a, a + len(mt)) for a in range(len(low) - len(mt) + 1) if low[a:a + len(mt)] == mt]
+                if not spans_:
+                    return None
+                idx[key] = len(ents); ents.append(sorted(set(spans_))); enames.append(max(ms, key=len))
+            return idx[key]
+        cands, at = [], []
+        for j, f in enumerate(facts):
+            h = ent(f["subject"]["names"] or [f["subject"]["text"]])
+            t = ent(f["object"]["names"] or [f["object"]["text"]])
+            f["verifier"] = None
+            if h is not None and t is not None and h != t:
+                cands.append((h, t, f["predicate"]["text"])); at.append(j)
+        if cands:
+            rec = {"tokens": w["tokens"], "sentence_spans": [list(x) for x in w["sentence_spans"]],
+                   "speakers": w.get("sentence_speakers"), "participants": [], "entities": ents, "names": enames}
+            for j, v in zip(at, self.verifier.score(rec, cands)):
+                if v is not None:
+                    hedged = sum(v[3:])
+                    facts[j]["verifier"] = round(1 - v[1], 4)
+                    if v[2] > v[0] and v[2] >= hedged:
+                        facts[j]["polarity"] = "negative"
+                    facts[j]["hedged"] = bool(hedged > v[0] and hedged > v[2])
+        if threshold is None:
+            return facts
+        return [f for f in facts if f["verifier"] is not None and f["verifier"] >= threshold]

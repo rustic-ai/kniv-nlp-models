@@ -120,3 +120,6 @@ release/
 
 # digest caches written next to hashed source files
 v6/**/*.py.sha1
+
+# v8 release directories (model weights)
+release-v8/

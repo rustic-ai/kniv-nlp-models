@@ -315,6 +315,72 @@ class Label(nn.Module):
         return self.label_enc(out.last_hidden_state, label_mask)
 
 
+class TypeLabel(nn.Module):
+    """As ``Label``, through the entity-type label path (``type_label_lora``,
+    ``type_label_enc``): models whose entity types and relations read their
+    label texts through different adapters (the v8 tiny: the v7.1 tiny's
+    type path grafted beside its own relation path)."""
+
+    def __init__(self, model: V6Model):
+        super().__init__()
+        self.enc = merged_encoder(model, model.type_label_lora)
+        self.label_enc = model.type_label_enc
+
+    def forward(self, label_ids, label_mask):
+        out = self.enc(input_ids=label_ids, attention_mask=_mask(self.enc, label_mask))
+        return self.label_enc(out.last_hidden_state, label_mask)
+
+
+def pair_inputs(r, raw, att, men_pos, men_ent, ent_ids, pair_h, pair_t):
+    """The relation module's pair inputs for one pass (``pair_features``):
+    each entity's log-sum-exp over its mentions' marker vectors, and each
+    pair's context from the last layer's attention. ``raw [1,T,H]``, ``att
+    [1,heads,T,T]`` -> ``hs, ts, rs [P,H]``, ``ent [E,H]``."""
+    seq, att = raw[0].float(), att[0].float()
+    ok = men_pos >= 0
+    pc = men_pos.clamp(min=0)
+    member = (men_ent.unsqueeze(0) == ent_ids.unsqueeze(1)) & ok.unsqueeze(0)   # [E,M]
+    m_emb = seq[pc].masked_fill(~ok.unsqueeze(1), -1e4)
+    e_max = torch.where(member.unsqueeze(-1), m_emb.unsqueeze(0),
+                        torch.full_like(m_emb, -1e4).unsqueeze(0)).amax(1)
+    e_max = torch.maximum(e_max, torch.full_like(e_max, -1e4))
+    ex = torch.exp(m_emb - e_max[men_ent]) * ok.unsqueeze(1).float()
+    ent = e_max + torch.log((member.float() @ ex).clamp(min=1e-30))
+    ent = torch.where(ent > -1e3, ent, torch.zeros_like(ent))
+    cnt = member.float().sum(1).clamp(min=1)
+    m_att = att[:, pc].transpose(0, 1)
+    e_att = (member.float() @ m_att.reshape(m_att.size(0), -1)).view(
+        -1, att.size(0), att.size(-1)) / cnt.view(-1, 1, 1)
+    ht = (e_att[pair_h] * e_att[pair_t]).mean(1)
+    ht = ht / (ht.sum(1, keepdim=True) + 1e-5)
+    return ent[pair_h], ent[pair_t], ht @ seq, ent
+
+
+class Verifier3Graph(nn.Module):
+    """The list verifier (plan r4 V3), one pass: ``ids, mask [1,T]`` (the
+    chunk with its mentions marked, then the candidate list and legend),
+    ``men_pos, men_ent [M]``, ``ent_ids [E]``, per slot ``pair_h, pair_t,
+    seg_a, seg_b [P]`` (the slot's subwords ``[seg_a, seg_b)``) -> verdict
+    logits ``[P,8]``. The full form's own encoder copy with the verifier's
+    adapter folded in; head, tail, pair context and the slot's mean."""
+
+    def __init__(self, ver):
+        super().__init__()
+        base = ver.own if ver.own is not None else ver.base
+        self.enc = merged_encoder(base, ver.ver)
+        self.head = ver.head
+
+    def forward(self, ids, mask, men_pos, men_ent, ent_ids, pair_h, pair_t, seg_a, seg_b):
+        out = self.enc(input_ids=ids, attention_mask=_mask(self.enc, mask), output_attentions=True)
+        raw, att = out.last_hidden_state, out.attentions[-1]
+        hs, ts, rs, _ = pair_inputs(None, raw, att, men_pos, men_ent, ent_ids, pair_h, pair_t)
+        cs = torch.cumsum(raw[0].float(), 0)                                  # [T,H]
+        zero = torch.zeros_like(cs[0]).unsqueeze(0)
+        cs0 = torch.cat([zero, cs], 0)                                        # cs0[i] = sum of the first i
+        cand = (cs0[seg_b] - cs0[seg_a]) / (seg_b - seg_a).clamp(min=1).unsqueeze(-1).float()
+        return self.head(torch.cat([hs.float(), ts.float(), rs.float(), cand], -1)).float()
+
+
 class Span(nn.Module):
     """``span_words [1,W,H]``, candidate spans ``start, end [N]`` (end
     exclusive), ``type_emb [K,label_dim]`` -> logits ``[N,K+1]`` (column 0
@@ -432,3 +498,5 @@ def halve(graph: nn.Module) -> nn.Module:
 
 GRAPHS = {"plain": Plain, "dep_rel": DepRel, "srl_roles": SrlRoles, "coref_spans": CorefSpans,
           "label": Label, "span": Span, "marker": Marker, "attr": Attr}
+# graphs a model has only when it has the part: the v8 tiny's type label path
+OPTIONAL = {"type_label": (TypeLabel, lambda m: getattr(m, "type_label_lora", None) is not None)}

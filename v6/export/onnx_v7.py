@@ -23,11 +23,11 @@ from ..train.data import collate
 from ..train.gold_eval import HF_REPO, load_run, phase2_window, window
 from .check_graphs import diff, plain_inputs, windows
 from ..train.model import NEG
-from .graphs import COREF_K, GRAPHS, halve
+from .graphs import COREF_K, GRAPHS, OPTIONAL, halve
 
 TOL = 2e-3
 OPSET = 17
-ENCODER_GRAPHS = ("plain", "label", "marker")
+ENCODER_GRAPHS = ("plain", "label", "type_label", "marker")
 
 # Per graph: input names, output names, dynamic axes.
 SPEC = {
@@ -52,6 +52,8 @@ SPEC = {
                      "span_logits": {0: "M"}, "span_pos": {0: "M"}}),
     "label": (["label_ids", "label_mask"], ["label_emb"],
               {"label_ids": {0: "K", 1: "L"}, "label_mask": {0: "K", 1: "L"}, "label_emb": {0: "K"}}),
+    "type_label": (["label_ids", "label_mask"], ["label_emb"],
+                   {"label_ids": {0: "K", 1: "L"}, "label_mask": {0: "K", 1: "L"}, "label_emb": {0: "K"}}),
     "span": (["span_words", "start", "end", "type_emb"], ["span_logits"],
              {"span_words": {1: "W"}, "start": {0: "N"}, "end": {0: "N"}, "type_emb": {0: "K"},
               "span_logits": {0: "N", 1: "K1"}}),
@@ -95,7 +97,8 @@ def inputs_for(g: dict, model, tok, spec, vocab, w: dict, rels: list[dict]) -> d
     fs.update(coref=None, rel=None, ents=span_targets([], fs["_W"], fs["word_ok"],
                                                       list(range(len(types))), False))
     bs = TypeCollator(tok, bank, train=False)(collate([fs], tok.pad_token_id))
-    span = (out[15], bs["span_start"], bs["span_end"], g["label"](bs["type_label_ids"], bs["type_label_mask"]))
+    tl = g.get("type_label", g["label"])          # entity types through their own label path if the model has one
+    span = (out[15], bs["span_start"], bs["span_end"], tl(bs["type_label_ids"], bs["type_label_mask"]))
     fm = phase2_window(tokens, spans, tok, spec, vocab, w["entities"], markers=True)
     fm["coref"] = None
     bm = collate([fm], tok.pad_token_id)
@@ -106,7 +109,7 @@ def inputs_for(g: dict, model, tok, spec, vocab, w: dict, rels: list[dict]) -> d
     A = min(5, len(pr))
     attr = (pr[:A], q[torch.arange(A) % len(q)], ent)
     return {"plain": pin, "dep_rel": (rel_dep, rel_head, head), "srl_roles": srl,
-            "coref_spans": (cw, heads, b["sent_of_word"]), "label": lab, "span": span,
+            "coref_spans": (cw, heads, b["sent_of_word"]), "label": lab, "type_label": (bs["type_label_ids"], bs["type_label_mask"]), "span": span,
             "marker": marker, "attr": attr}
 
 
@@ -136,6 +139,7 @@ def export_fp16(run: str, local: Path | None, out: Path, graphs: list[str] | Non
     torch.backends.mha.set_fastpath_enabled(False)
     model, tok, spec, vocab, _ = load_run(run, HF_REPO, torch.device("cpu"), local)
     g32 = {k: v(model).eval() for k, v in GRAPHS.items()}
+    g32.update({k: c(model).eval() for k, (c, has) in OPTIONAL.items() if has(model)})
     from ..label_bank import load as load_bank
     rels = [r for r in load_bank()["relations"] if r["source"] == "redocred"][:12]
     ws = windows()
@@ -143,7 +147,9 @@ def export_fp16(run: str, local: Path | None, out: Path, graphs: list[str] | Non
     worst: dict[str, float] = {}
     for name in [n for n in ENCODER_GRAPHS if not graphs or n in graphs]:
         ins, outs, axes = SPEC[name]
-        g16 = halve(GRAPHS[name](model).eval())
+        if name not in g32:
+            continue
+        g16 = halve({**GRAPHS, **{k: c for k, (c, _) in OPTIONAL.items()}}[name](model).eval())
         path = out / f"{name}-fp16.onnx"
         torch.onnx.export(g16, example[name], path, input_names=ins, output_names=outs,
                           dynamic_axes=axes, opset_version=OPSET, dynamo=False, external_data=True)
@@ -172,12 +178,13 @@ def export(run: str, local: Path | None, out: Path, int8: bool, graphs: list[str
     torch.backends.mha.set_fastpath_enabled(False)
     model, tok, spec, vocab, _ = load_run(run, HF_REPO, torch.device("cpu"), local)
     g = {k: v(model).eval() for k, v in GRAPHS.items()}
+    g.update({k: c(model).eval() for k, (c, has) in OPTIONAL.items() if has(model)})
     from ..label_bank import load as load_bank
     rels = [r for r in load_bank()["relations"] if r["source"] == "redocred"][:12]
     ws = windows()
     example = inputs_for(g, model, tok, spec, vocab, ws[-1], rels)
     out.mkdir(parents=True, exist_ok=True)
-    spec_ = {k: v for k, v in SPEC.items() if not graphs or k in graphs}
+    spec_ = {k: v for k, v in SPEC.items() if k in g and (not graphs or k in graphs)}
     for name, (ins, outs, axes) in spec_.items():
         path = out / f"{name}.onnx"
         torch.onnx.export(g[name], example[name], path, input_names=ins, output_names=outs,
