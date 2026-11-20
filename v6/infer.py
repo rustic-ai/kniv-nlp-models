@@ -146,7 +146,10 @@ class Extractor:
         # there the margin decides and the verifier only vetoes, below this
         # probability (stage 3: deciding them by the verifier cost 11-15 F1 on
         # Re-DocRED test; the margin with this veto ties, +0.2).
-        self.ver_veto = 0.05
+        # A run's calibration.json may set "ver_veto"; 0 turns the veto off
+        # (the margin alone decides those relations; the v8 tiny: the veto at
+        # 0.02 cost it 0.5 F1 on Re-DocRED test).
+        self.ver_veto = float(cal.get("ver_veto", 0.05))
         self.ver_veto_frozen = True     # False: the verifier decides those too (guard-rail readings)
         self.rd_names = rd
         # Plan r4 review step 2: drop a leading article ("the", "a", "an";
@@ -447,12 +450,13 @@ class Extractor:
                 for k in tr:
                     if m[k] - self.margin_shift > -self.ver_floor:
                         vc.append((h, t, relations[k]["name"], False)); vm.append(float(m[k]))
+                veto_on = veto_rd and self.ver_veto > 0
                 for k in order[:top]:           # frozen-path relations above the bar: the verifier may veto
-                    if (veto_rd and relations[k]["name"] in self.rd_names and m[k] - self.margin_shift > 0
+                    if (veto_on and relations[k]["name"] in self.rd_names and m[k] - self.margin_shift > 0
                             and relations[k]["name"] in self.ver_trained):
                         vc.append((h, t, relations[k]["name"], True)); vm.append(float(m[k]))
                 order = [k for k in order if not decide(k)
-                         and not (veto_rd and relations[k]["name"] in self.rd_names
+                         and not (veto_on and relations[k]["name"] in self.rd_names
                                   and relations[k]["name"] in self.ver_trained)]
             for k in order[:top]:
                 if m[k] > 0:
@@ -462,7 +466,7 @@ class Extractor:
             # A verified fact's margin is its log-odds over the threshold:
             # positive exactly when kept, ranked by the verifier.
             lt = float(np.log(self.ver_threshold) - np.log1p(-self.ver_threshold))
-            lv = float(np.log(self.ver_veto) - np.log1p(-self.ver_veto))
+            lv = float(np.log(self.ver_veto) - np.log1p(-self.ver_veto)) if self.ver_veto > 0 else 0.0
             sel = list(range(len(vc)))
             if self.ver_cap is not None and len(vc) > self.ver_cap:
                 key = (lambda j: abs(vm[j] - self.margin_shift)) if self.ver_rank == "near" else (lambda j: -vm[j])
