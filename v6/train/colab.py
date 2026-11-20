@@ -1182,6 +1182,19 @@ POST_JOBS = {
     # encoder learning rates
     "ver3ff": "python -m v6.train.verifier3 train --run {ev} --out-run {ev}-ver3ff --data verifier_v3full.json --lists-from ultrabert-380m-v8p3-d123 --lists-run ultrabert-380m-v8p3-d123-ver3 --warm rel --lr 2e-4 --head-lr 8e-4 --teacher-soft ultrabert-380m-v8p3-d123-ver3f,deberta-v3-large-v8p3-d123-ver3f --teach-run {ev}-ver3kd --kd 0.8 --soft-weight 1.0 --candidates 1500000 --full --enc-lr 5e-5 --upload;"
               " python -m v6.train.verifier3 train --run {ev} --out-run {ev}-ver3ff1 --data verifier_v3full.json --lists-from ultrabert-380m-v8p3-d123 --lists-run ultrabert-380m-v8p3-d123-ver3 --warm rel --lr 2e-4 --head-lr 8e-4 --teacher-soft ultrabert-380m-v8p3-d123-ver3f,deberta-v3-large-v8p3-d123-ver3f --teach-run {ev}-ver3kd --kd 0.8 --soft-weight 1.0 --candidates 1500000 --full --enc-lr 1e-4 --upload",
+    # the student verifier on the student's own candidates: the tiny's relation pass builds the lists (its
+    # -ver3ff1 routes them as deployed: 3.4x UltraBERT's per record, mostly false), both teachers' V3f score them,
+    # and the full form trains on them (on 80 judged dev texts -ver3ff1 kept 0.47 GPT-6 precision at 0.6)
+    "ver3own": "python -m v6.train.verifier3 prep --run {ev} --route-ver {ev}-ver3ff1 --data verifier_v3full.json"
+               " --out-run {ev}-ver3own --upload &&"
+               " python -m v6.train.verifier3 teach --run ultrabert-380m-v8p3-d123 --teacher-ver ultrabert-380m-v8p3-d123-ver3f"
+               " --data verifier_v3full.json --lists-from {ev} --lists-run {ev}-ver3own --batch 16 --out-run {ev}-ver3own --upload &&"
+               " python -m v6.train.verifier3 teach --run deberta-v3-large-v8p3-d123 --teacher-ver deberta-v3-large-v8p3-d123-ver3f"
+               " --data verifier_v3full.json --lists-from {ev} --lists-run {ev}-ver3own --batch 16 --out-run {ev}-ver3own --upload &&"
+               " python -m v6.train.verifier3 train --run {ev} --out-run {ev}-ver3own --data verifier_v3full.json"
+               " --lists-from {ev} --lists-run {ev}-ver3own --teach-run {ev}-ver3own --warm rel --lr 2e-4 --head-lr 8e-4"
+               " --teacher-soft ultrabert-380m-v8p3-d123-ver3f,deberta-v3-large-v8p3-d123-ver3f --kd 0.8 --soft-weight 1.0"
+               " --candidates 2000000 --full --enc-lr 1e-4 --upload",
     # plan r4 stage 6: v8 teacher labels, probe on both teachers: one process on a spread of each set, then two
     # processes side by side (throughput and memory decide the processes per VM and the VMs)
     "tlprobe": "for R in ultrabert-380m-v8p3-d123 deberta-v3-large-v8p3-d123; do"

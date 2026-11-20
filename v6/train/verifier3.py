@@ -124,7 +124,10 @@ def prep(args) -> int:
     if device.type == "cuda" and args.mem_fraction:     # parallel shards: each fails on its own share, not the other's
         torch.cuda.set_per_process_memory_fraction(args.mem_fraction)
     ex = Extractor(args.run, device=str(device))
-    ex.use_verifier(v1c_of(args), threshold=0.6)
+    # a student without a V1c: its V3 verifier only routes the candidates (as deployed);
+    # the list members get no V1c probabilities (the teachers' passes supply their soft targets)
+    route = getattr(args, "route_ver", None)
+    ex.use_verifier(route or v1c_of(args), threshold=0.6)
     ex.margin_shift = 0.0
     cap = {}
     orig = ex._verify
@@ -246,7 +249,10 @@ def prep(args) -> int:
             near = {x for c in rec["cands"] for x in (c["h"], c["t"])}
             extra.sort(key=lambda c: (not (c[0] in near or c[1] in near), random.Random(f"{rec['id']}{c}").random()))
             extra = extra[:args.max_extra]
-        if extra:                                   # V1c's probabilities, its own input form: queued, run in batches
+        if extra and route:
+            out[rec["id"]] = [{"h": a, "t": b, "rel": r, "soft": None} for a, b, r in extra]
+            n_extra += len(extra)
+        elif extra:                                 # V1c's probabilities, its own input form: queued, run in batches
             cache, keep = {}, []
             for a, b, r in extra:
                 e = encode(rec, {"h": a, "t": b, "rel": r, "y": 0}, ex.tok, bank, None, None, cache=cache)
@@ -273,7 +279,7 @@ def prep(args) -> int:
     if queue:
         n_extra += flush(queue)
     ex._verify = orig
-    path.write_text(json.dumps({"run": args.run, "verifier": v1c_of(args), "max_extra": args.max_extra, "extra": out,
+    path.write_text(json.dumps({"run": args.run, "verifier": route or v1c_of(args), "max_extra": args.max_extra, "extra": out,
                                 "skipped": oom["skipped"]}))
     prog.unlink(missing_ok=True)
     print(f"prep done: {len(recs):,} records, {n_all:,} extractor candidates, {n_extra:,} unlabelled kept "
@@ -871,8 +877,12 @@ def train(args) -> int:
 
 
 # ── teacher pass (distillation targets for a student verifier) ─────
-def teacher_name(teacher: str) -> str:
-    return f"verifier_v3_teacher-{teacher}.json"
+def teacher_name(teacher: str, args=None) -> str:
+    """A teacher's probabilities over the labelled candidates and one run's lists
+    (UltraBERT d123's keep the first name)."""
+    lists = lists_name(args) if args is not None else LISTS
+    tag = "" if lists == LISTS else "-on-" + lists[len("verifier_v3_lists-"):-len(".json")]
+    return f"verifier_v3_teacher-{teacher}{tag}.json"
 
 
 @torch.no_grad()
@@ -893,8 +903,8 @@ def teach(args) -> int:
         p = Path(hf_hub_download(args.repo, f"{args.teacher_ver}/verifier.pt", local_dir=str(CKPT_DIR)))
     if args.upload and not args.limit:          # a retried job: the teacher's file already landed
         from huggingface_hub import HfApi
-        if HfApi().file_exists(args.repo, f"{args.out_run}/{teacher_name(args.teacher_ver)}.gz"):
-            print(f"teach: {args.out_run}/{teacher_name(args.teacher_ver)}.gz already uploaded, skipped", flush=True)
+        if HfApi().file_exists(args.repo, f"{args.out_run}/{teacher_name(args.teacher_ver, args)}.gz"):
+            print(f"teach: {args.out_run}/{teacher_name(args.teacher_ver, args)}.gz already uploaded, skipped", flush=True)
             return 0
     model = load_v3(p, base, device)
     extra = load_lists(args)
@@ -937,7 +947,7 @@ def teach(args) -> int:
             print(f"teach {done:,}/{len(todo):,} records, {n_c:,} candidates [{time.time() - t0:.0f}s]", flush=True)
     flush()
     miss = sum(v is None for d in (out_c, out_x) for vs in d.values() for v in vs)
-    path = _corpus() / teacher_name(args.teacher_ver)
+    path = _corpus() / teacher_name(args.teacher_ver, args)
     path.write_text(json.dumps({"teacher": args.teacher_ver, "lists_from": lists_name(args), "data": args.data,
                                 "verdicts": list(VERDICTS_K), "cands": out_c, "extra": out_x}))
     print(f"teach done: {len(todo):,} records, {n_c:,} candidates scored, {miss:,} unreadable "
@@ -946,10 +956,10 @@ def teach(args) -> int:
 
 
 def load_teacher(args, name: str) -> dict:
-    path = _corpus() / teacher_name(name)
+    path = _corpus() / teacher_name(name, args)
     if not path.exists():
         from huggingface_hub import hf_hub_download
-        gz = Path(hf_hub_download(args.repo, f"{args.teach_run or args.out_run}/{teacher_name(name)}.gz",
+        gz = Path(hf_hub_download(args.repo, f"{args.teach_run or args.out_run}/{teacher_name(name, args)}.gz",
                                   local_dir=str(_corpus().parent / "v6-eval" / "checkpoints")))
         path.write_bytes(gzip.decompress(gz.read_bytes()))
     return json.loads(path.read_text())
@@ -1086,6 +1096,7 @@ def main() -> int:
     ap.add_argument("--limit", type=int)
     ap.add_argument("--max-extra", type=int, default=60)
     ap.add_argument("--lists-run", help="the run whose uploaded lists to read (default: --out-run)")
+    ap.add_argument("--route-ver", help="prep: a V3 verifier that only routes candidates (students without a V1c)")
     ap.add_argument("--queue", type=int, default=4096, help="prep: candidates queued before V1c runs on them")
     ap.add_argument("--shard", type=int, default=0)
     ap.add_argument("--shards", type=int, default=1)
