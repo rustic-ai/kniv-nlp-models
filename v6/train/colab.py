@@ -1198,7 +1198,7 @@ POST_JOBS = {
                  " python -m v6.train.verifier3 train --run {ev} --out-run {ev}-ver3f --data verifier_v3full.json"
                  " --candidates 760000 --batch 16 --max-tokens 7000 --upload",
 }
-POST_LINES = r"^  [0-9][0-9,]*/|^eval \d|^prep|order check|done: best|probe done|training passes|best \(step|training examples|margins above|ERR |gum_coref|rel_offsets|wrote|uploaded|items in|macro F1|Few-NERD|held-out|dev before|\* best|Error|Traceback"
+POST_LINES = r"^  [0-9][0-9,]*/|^eval \d|^prep|^teach|^teachers|order check|done: best|probe done|training passes|best \(step|training examples|margins above|ERR |gum_coref|rel_offsets|wrote|uploaded|items in|macro F1|Few-NERD|held-out|dev before|\* best|Error|Traceback"
 
 POST_START = r'''
 import json, os, subprocess, sys
