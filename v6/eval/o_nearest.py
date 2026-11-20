@@ -27,6 +27,32 @@ from . import o_decode as O
 from .m1_precision import POSITIVE, labels_path
 
 
+DETS = {"a", "an", "the", "this", "that", "these", "those", "its", "their", "his", "her", "our", "my", "your"}
+PRED_MODE = "phrase"
+
+
+def pred_text(f: dict) -> str:
+    """The text looked up for an open fact. ``phrase`` (the library's): the
+    predicate, or a copula's / apposition's "is the chief executive of".
+    ``noun``: a copula's or apposition's phrase without the copula and leading
+    determiners ("chief executive of"). ``noun+class``: as ``noun``, and a bare
+    noun (no preposition after it: "X is a string") read as "instance of"."""
+    t = _predicate_text(f)
+    if PRED_MODE == "phrase" or f["source"] not in ("cop", "appos") or not f["predicate"].get("phrase"):
+        return t
+    w = t.split()[1:]
+    while w and w[0] in DETS:
+        w = w[1:]
+    if not w:
+        return t
+    if PRED_MODE == "noun+class" and w[-1] not in PREPS:
+        return "instance of"
+    return " ".join(w)
+
+
+PREPS = {"of", "in", "at", "for", "to", "from", "on", "by", "with", "about", "into", "over", "under", "between", "among"}
+
+
 def _names(x) -> set:
     return {m.lower() for m in (x["names"] or [x["text"]])}
 
@@ -87,7 +113,7 @@ def unit(X):
 
 
 def score(enc, G, bank) -> dict:
-    preds = unit(enc.emb([f"relation: {_predicate_text(g['fact'])}" for g in G]))
+    preds = unit(enc.emb([f"relation: {pred_text(g['fact'])}" for g in G]))
     res = {}
     for space in ("schema", "bank"):
         hit1 = hit3 = 0
@@ -141,12 +167,18 @@ def main() -> int:
     ap.add_argument("--pool", default="m1st8x-n500")
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--show", type=int, default=0)
+    ap.add_argument("--pred-mode", default="phrase", choices=["phrase", "noun", "noun+class"])
+    ap.add_argument("--cop-only", action="store_true", help="read only copula and apposition facts")
     ap.add_argument("--aliases", action="store_true", help="also the alias test over the label bank")
     a = ap.parse_args()
     if a.tag and (O.K / f"k4-labels-m1p3a-n500-{a.tag}-deepseek.json").exists():
         O.EXTRA = (f"m1p3a-n500-{a.tag}",)
     win = O.analysed_kniv(a.layers) if a.layers else O.analysed()
+    global PRED_MODE
+    PRED_MODE = a.pred_mode
     G = gold_set(win, a.judge, a.pool)
+    if a.cop_only:
+        G = [g for g in G if g["fact"]["source"] in ("cop", "appos")]
     from ..label_bank import load as load_bank
     global BANK_FULL
     BANK_FULL = [r for r in load_bank()["relations"] if "DEPRECATED" not in r["name"]]
@@ -167,7 +199,7 @@ def main() -> int:
             al = alias_test(enc, BANK_FULL, trained_relations("verifier_v3full.json"))
             print(f"|   aliases ({name}) | " + " | ".join(f"{k}: n {v[0]}, acc@1 {v[1]:.3f}, acc@5 {v[2]:.3f}" for k, v in al.items()) + " |", flush=True)
         if a.show:
-            preds = unit(enc.emb([f"relation: {_predicate_text(g['fact'])}" for g in G[:a.show]]))
+            preds = unit(enc.emb([f"relation: {pred_text(g['fact'])}" for g in G[:a.show]]))
             for g, p in zip(G[:a.show], preds):
                 print("   ", _predicate_text(g["fact"]), "->", bank[int(np.argmax(BANK_M[id(enc)] @ p))]["name"], "| gold", sorted(g["gold"]))
     return 0
