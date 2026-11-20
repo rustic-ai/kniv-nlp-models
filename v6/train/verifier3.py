@@ -536,14 +536,21 @@ def collate(ps: list[dict], pad: int, device) -> dict:
     return {k: v.to(device) for k, v in out.items()}
 
 
-def loss_fn(lg, y, soft, w, soft_weight):
+def loss_fn(lg, y, soft, w, soft_weight, kd=0.0):
+    """Labelled candidates: the weighted verdict loss, mixed with ``kd`` of
+    the cross-entropy to their ``soft`` (a teacher's probabilities) where
+    they have one; the others: ``soft_weight`` of the cross-entropy to it."""
     lab = y != SOFT
     loss = lg.new_zeros(())
     denom = 0.0
     if lab.any():
         l1 = k_loss(lg[lab], y[lab], w)
-        loss = loss + l1 * float(lab.sum())
+        loss = loss + (1 - kd if kd else 1.0) * l1 * float(lab.sum())
         denom += float(lab.sum())
+        has = lab & (soft.sum(-1) > 0)
+        if kd and has.any():
+            lk = -(soft[has][:, :lg.size(1)] * torch.log_softmax(lg[has].float(), -1)).sum(-1).mean()
+            loss = loss + kd * lk * float(lab.sum())
     if (~lab).any() and soft_weight > 0:
         lp = torch.log_softmax(lg[~lab].float(), -1)
         q = soft[~lab]
@@ -686,6 +693,8 @@ def train(args) -> int:
     dup = {k for k, v in ids.items() if v > 1}
     n_dup = sum(len(extra.pop(k, [])) for k in dup)
     print(f"{len(dup):,} ids shared by two records: their {n_dup:,} unlabelled list candidates dropped", flush=True)
+    if args.teacher_soft:
+        apply_teachers(args, recs, extra)
     verdicts = VERDICTS_K
     rng = random.Random(args.seed)
     train_recs = [r for r in recs if r["split"] == "train"]
@@ -761,7 +770,7 @@ def train(args) -> int:
             g["lr"] = lr * max(f, 0.02)
         with torch.autocast(device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"):
             lg = model(b)
-        loss = loss_fn(lg, b["y"], b["soft"], w, args.soft_weight)
+        loss = loss_fn(lg, b["y"], b["soft"], w, args.soft_weight, args.kd)
         step += 1
         if not torch.isfinite(loss):
             print(f"step {step}: non-finite loss, skipped", flush=True)
@@ -792,7 +801,7 @@ def train(args) -> int:
                 torch.save({"form": "v3", "ver": model.ver.state_dict(), "head": model.head.state_dict(),
                             "base_run": args.run, "rank": args.rank, "step": step, "seen": seen, "eval": res,
                             "data": args.data, "lists_from": getattr(args, "lists_from", None) or args.run,
-                            "warm": args.warm, "verdicts": verdicts, "budget": args.budget, "cap": args.cap},
+                            "warm": args.warm, "teacher_soft": args.teacher_soft, "kd": args.kd, "verdicts": verdicts, "budget": args.budget, "cap": args.cap},
                            out / "verifier.pt")
             (out / "curve.json").write_text(json.dumps(curve))
             (out / "status.json").write_text(json.dumps({"state": "running", "step": step, "seen": seen,
@@ -824,6 +833,118 @@ def train(args) -> int:
         print(f"uploaded to {args.repo}/{args.out_run}", flush=True)
     print(f"done: best held-out AUC {best:.4f}")
     return 0
+
+
+# ── teacher pass (distillation targets for a student verifier) ─────
+def teacher_name(teacher: str) -> str:
+    return f"verifier_v3_teacher-{teacher}.json"
+
+
+@torch.no_grad()
+def teach(args) -> int:
+    """A teacher's V3 verifier (``--teacher-ver``, on ``--run``) over every
+    training record's candidates: the labelled ones and the members of the
+    lists the student trains on (``--lists-from``), in the fixed list order.
+    Writes ``{"cands": {record index: [probs | None]}, "extra": {record id:
+    [probs | None]}}``; records whose id is shared by two records keep only
+    their labelled candidates, as in training."""
+    from .gold_eval import CKPT_DIR
+    from huggingface_hub import hf_hub_download
+    device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else
+                                          "mps" if torch.backends.mps.is_available() else "cpu"))
+    base, tok, bank, recs = _setup(args, device)
+    p = CKPT_DIR / args.teacher_ver / "verifier.pt"
+    if not p.exists():
+        p = Path(hf_hub_download(args.repo, f"{args.teacher_ver}/verifier.pt", local_dir=str(CKPT_DIR)))
+    if args.upload and not args.limit:          # a retried job: the teacher's file already landed
+        from huggingface_hub import HfApi
+        if HfApi().file_exists(args.repo, f"{args.out_run}/{teacher_name(args.teacher_ver)}.gz"):
+            print(f"teach: {args.out_run}/{teacher_name(args.teacher_ver)}.gz already uploaded, skipped", flush=True)
+            return 0
+    model = load_v3(p, base, device)
+    extra = load_lists(args)
+    ids = Counter(r["id"] for r in recs)
+    for k in [k for k, v in ids.items() if v > 1]:
+        extra.pop(k, None)
+    todo = [i for i, r in enumerate(recs) if r["split"] == "train"]
+    if args.limit:
+        todo = todo[:args.limit]
+    out_c, out_x = {}, {}
+    budget2 = args.batch_tokens ** 2 * args.batch
+    t0, n_c, queue = time.time(), 0, []
+
+    def flush():
+        nonlocal n_c
+        for chunk in _batches(sorted(queue, key=lambda q: len(q["ids"])), budget2):
+            with torch.autocast(device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"):
+                lg = model(collate(chunk, tok.pad_token_id, device))
+            pr = torch.softmax(lg.float(), -1).cpu().tolist()
+            j = 0
+            for q in chunk:
+                for sl in q["slots"]:
+                    kind, i, m = sl["key"]
+                    tgt = out_c[str(i)] if kind == "c" else out_x[recs[i]["id"]]
+                    tgt[m] = [round(x, 4) for x in pr[j]]
+                    j += 1; n_c += 1
+        queue.clear()
+    for done, i in enumerate(todo, 1):
+        r = recs[i]
+        xs = extra.get(r["id"]) or []
+        out_c[str(i)] = [None] * len(r["cands"])
+        if xs:
+            out_x[r["id"]] = [None] * len(xs)
+        cs = [{**c, "key": ("c", i, j)} for j, c in enumerate(r["cands"])]
+        cs += [{"h": e["h"], "t": e["t"], "rel": e["rel"], "y": SOFT, "key": ("x", i, m)} for m, e in enumerate(xs)]
+        queue += build_passes(r, cs, tok, bank, model.budget, model.cap, None, None, canon=True)
+        if len(queue) >= args.queue:
+            flush()
+        if done % 5000 == 0:
+            print(f"teach {done:,}/{len(todo):,} records, {n_c:,} candidates [{time.time() - t0:.0f}s]", flush=True)
+    flush()
+    miss = sum(v is None for d in (out_c, out_x) for vs in d.values() for v in vs)
+    path = _corpus() / teacher_name(args.teacher_ver)
+    path.write_text(json.dumps({"teacher": args.teacher_ver, "lists_from": lists_name(args), "data": args.data,
+                                "verdicts": list(VERDICTS_K), "cands": out_c, "extra": out_x}))
+    print(f"teach done: {len(todo):,} records, {n_c:,} candidates scored, {miss:,} unreadable "
+          f"[{time.time() - t0:.0f}s] -> {path}", flush=True)
+    return _upload(args, path)
+
+
+def load_teacher(args, name: str) -> dict:
+    path = _corpus() / teacher_name(name)
+    if not path.exists():
+        from huggingface_hub import hf_hub_download
+        gz = Path(hf_hub_download(args.repo, f"{args.teach_run or args.out_run}/{teacher_name(name)}.gz",
+                                  local_dir=str(_corpus().parent / "v6-eval" / "checkpoints")))
+        path.write_bytes(gzip.decompress(gz.read_bytes()))
+    return json.loads(path.read_text())
+
+
+def _mean_probs(vs):
+    vs = [v for v in vs if v is not None]
+    return [sum(x) / len(vs) for x in zip(*vs)] if vs else None
+
+
+def apply_teachers(args, recs, extra) -> None:
+    """Replace the list members' soft targets by the teachers' mean
+    probabilities and give the labelled candidates a ``soft`` (for ``kd``)."""
+    ts = [load_teacher(args, n) for n in args.teacher_soft.split(",")]
+    n_c = n_x = 0
+    for i, r in enumerate(recs):
+        cs = [t["cands"].get(str(i)) for t in ts]
+        if all(c is None for c in cs):
+            continue
+        for j, c in enumerate(r["cands"]):
+            q = _mean_probs([c_[j] if c_ else None for c_ in cs])
+            if q is not None:
+                c["soft"] = q; n_c += 1
+    for rid, xs in extra.items():
+        tx = [t["extra"].get(rid) for t in ts]
+        for m, e in enumerate(xs):
+            q = _mean_probs([t_[m] if t_ and m < len(t_) else None for t_ in tx])
+            if q is not None:
+                e["soft"] = q; n_x += 1
+    print(f"teachers {args.teacher_soft}: {n_c:,} labelled and {n_x:,} list candidates take their mean probabilities", flush=True)
 
 
 # ── smoke (local) ──────────────────────────────────────────────────
@@ -919,7 +1040,7 @@ def smoke(args) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("cmd", choices=["prep", "smoke", "train"])
+    ap.add_argument("cmd", choices=["prep", "smoke", "train", "teach"])
     ap.add_argument("--run", default=RUN)
     ap.add_argument("--out-run", default=f"{RUN}-ver3")
     ap.add_argument("--out-dir")
@@ -958,7 +1079,13 @@ def main() -> int:
                     help="train: start from the run's V1c-form verifier, from its relation adapter (fresh head), "
                          "or a fresh adapter and head (students)")
     ap.add_argument("--lists-from", help="the run whose lists (and soft targets) to train on (default --run)")
+    ap.add_argument("--teacher-ver", help="teach: the teacher's V3 verifier run (its base is --run)")
+    ap.add_argument("--teacher-soft", help="train: comma-separated teacher verifier runs whose teach files give the soft targets")
+    ap.add_argument("--teach-run", help="train: the runs-repo folder holding the teach files (default --out-run)")
+    ap.add_argument("--kd", type=float, default=0.0, help="train: share of the labelled loss taken by the teachers' probabilities")
     a = ap.parse_args()
+    if a.cmd == "teach":
+        return teach(a)
     if a.cmd == "prep":
         return prep(a)
     if a.cmd == "smoke":

@@ -1160,6 +1160,23 @@ POST_JOBS = {
               " python -m v6.train.verifier3 train --run {ev} --out-run {ev}-ver3sr4 --data verifier_v3full.json"
               " --lists-from ultrabert-380m-v8p3-d123 --lists-run ultrabert-380m-v8p3-d123-ver3 --warm rel"
               " --lr 2e-4 --head-lr 8e-4 --candidates 760000 --upload",
+    # the student verifier, third try: distillation. Both teachers' V3f verifiers score every training
+    # candidate (labelled and the lists' members) into {ev}-ver3kd; the student trains on their mean
+    # probabilities (kd: share of the labelled loss), at ver3sr4's start and learning rates
+    "ver3kd": "python -m v6.train.verifier3 teach --run ultrabert-380m-v8p3-d123 --teacher-ver ultrabert-380m-v8p3-d123-ver3f"
+              " --data verifier_v3full.json --lists-from ultrabert-380m-v8p3-d123 --lists-run ultrabert-380m-v8p3-d123-ver3"
+              " --batch 16 --out-run {ev}-ver3kd --upload &&"
+              " python -m v6.train.verifier3 teach --run deberta-v3-large-v8p3-d123 --teacher-ver deberta-v3-large-v8p3-d123-ver3f"
+              " --data verifier_v3full.json --lists-from ultrabert-380m-v8p3-d123 --lists-run ultrabert-380m-v8p3-d123-ver3"
+              " --batch 16 --out-run {ev}-ver3kd --upload &&"
+              " python -m v6.train.verifier3 train --run {ev} --out-run {ev}-ver3kd --data verifier_v3full.json"
+              " --lists-from ultrabert-380m-v8p3-d123 --lists-run ultrabert-380m-v8p3-d123-ver3 --warm rel"
+              " --lr 2e-4 --head-lr 8e-4 --teacher-soft ultrabert-380m-v8p3-d123-ver3f,deberta-v3-large-v8p3-d123-ver3f"
+              " --kd 0.5 --soft-weight 1.0 --candidates 760000 --upload;"
+              " python -m v6.train.verifier3 train --run {ev} --out-run {ev}-ver3kd8 --teach-run {ev}-ver3kd"
+              " --data verifier_v3full.json --lists-from ultrabert-380m-v8p3-d123 --lists-run ultrabert-380m-v8p3-d123-ver3"
+              " --warm rel --lr 2e-4 --head-lr 8e-4 --teacher-soft ultrabert-380m-v8p3-d123-ver3f,deberta-v3-large-v8p3-d123-ver3f"
+              " --kd 0.8 --soft-weight 1.0 --candidates 1500000 --upload",
     # plan r4 stage 6: v8 teacher labels, probe on both teachers: one process on a spread of each set, then two
     # processes side by side (throughput and memory decide the processes per VM and the VMs)
     "tlprobe": "for R in ultrabert-380m-v8p3-d123 deberta-v3-large-v8p3-d123; do"
