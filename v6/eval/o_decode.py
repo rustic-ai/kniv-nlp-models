@@ -3,6 +3,8 @@ K4's judged facts on the 500 M1 texts (plan r4, decision 11).
 
     uv run python -m v6.eval.o_decode check      # decoder on the saved layers against K4's facts
     uv run python -m v6.eval.o_decode filter --run RUN --ver RUN-ver3f --device mps
+    uv run python -m v6.eval.o_decode sample --layers DIR --tag T --n 200   # then r4_checks k4-judge --name m1p3a-n500-T
+    uv run python -m v6.eval.o_decode filter ... --layers DIR --tag T --sampled   # read on the sampled texts only
 
 K4's decoder was a scratch script; its facts and judged labels are kept
 (``k-checks/k4-open-*.json``, ``k4-labels-*.json``). ``check`` rebuilds the
@@ -103,8 +105,19 @@ POS = ("supported", "negated", "hedged")
 def labels(judge: str) -> dict:
     """``{text id: {(s, p, o): expressed}}`` for K4's judged facts: GPT-6,
     DeepSeek, or both agreeing (a fact only one judge read is left out)."""
-    A = {t["id"]: t for t in json.loads((K / "k4-labels-m1p3a-n500.json").read_text()) if t["judged"]}
-    D = {t["id"]: t for t in json.loads((K / "k4-labels-m1p3a-n500-deepseek.json").read_text()) if t["judged"]}
+    out = {}
+    for name in ("m1p3a-n500",) + EXTRA:
+        A = {t["id"]: t for t in json.loads((K / f"k4-labels-{name}.json").read_text()) if t["judged"]}
+        D = {t["id"]: t for t in json.loads((K / f"k4-labels-{name}-deepseek.json").read_text()) if t["judged"]}
+        for i, m in _labels_of(A, D, judge).items():
+            out.setdefault(i, {}).update(m)
+    return out
+
+
+EXTRA: tuple = ()      # further label files (a student's own decoded facts, judged by ``sample``)
+
+
+def _labels_of(A, D, judge) -> dict:
     out = {}
     for i, t in A.items():
         if judge != "astra" and i not in D:
@@ -123,6 +136,37 @@ def labels(judge: str) -> dict:
                 m[key(f["s"], f["p"], f["o"])] = y
         out[i] = m
     return out
+
+
+def sample(a) -> int:
+    """``n`` random texts (seed 7) among K4's judged texts where this layer
+    decodes a fact; their facts K4 never had, written as ``k4-open-m1p3a-n500-TAG``
+    for ``r4_checks k4-judge`` (texts outside the sample: no facts, no call)."""
+    import random
+    win = analysed_kniv(a.layers)
+    L = labels("astra")
+    dec = {w["id"]: decode(w) for w in win}
+    frame = sorted(i for i in L if dec.get(i))
+    pick = set(random.Random(7).sample(frame, min(a.n, len(frame))))
+    P = pickle.loads(ITEMS.read_bytes())
+    rows = []
+    for it in P["items"]:
+        fs = []
+        if it["id"] in pick:
+            for f in dec[it["id"]]:
+                k_ = key(f["subject"]["text"], f["predicate"]["text"], f["object"]["text"])
+                if k_ not in L[it["id"]]:
+                    fs.append({"s": f["subject"]["text"], "p": f["predicate"]["text"], "o": f["object"]["text"],
+                               "src": f["source"], "names": [f["subject"]["names"] or [f["subject"]["text"]],
+                                                             f["object"]["names"] or [f["object"]["text"]]]})
+        rows.append(fs)
+    name = f"m1p3a-n500-{a.tag}"
+    (K / f"k4-open-{name}.json").write_text(json.dumps(rows))
+    (ITEMS.parent / f"preds-{name}.pkl").write_bytes(pickle.dumps({"items": P["items"]}))
+    (K / f"sample-{name}.json").write_text(json.dumps(sorted(pick)))
+    print(f"{len(pick)} texts sampled of {len(frame)}; {sum(map(len, rows))} facts to judge in "
+          f"{sum(1 for r in rows if r)} texts ({2 * sum(1 for r in rows if r)} calls for two judges)")
+    return 0
 
 
 def filt(a) -> int:
@@ -157,6 +201,9 @@ def filt(a) -> int:
     for judge in ("astra", "deepseek", "both"):
         L = labels(judge)
         ids = sorted(L)
+        if a.sampled:      # only the sampled texts, where every decoded fact is judged
+            pick = set(json.loads((K / f"sample-m1p3a-n500-{a.tag}.json").read_text()))
+            ids = [i for i in ids if i in pick]
         P, Y, T, U = [], [], [], []           # U: unjudged facts per text above each threshold (filled below)
         un = {i: [] for i in ids}
         for n, i in enumerate(ids):
@@ -192,7 +239,9 @@ def filt(a) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("cmd", choices=["check", "filter"])
+    ap.add_argument("cmd", choices=["check", "filter", "sample"])
+    ap.add_argument("--n", type=int, default=200, help="sample: texts")
+    ap.add_argument("--sampled", action="store_true", help="filter: read on the sampled texts only (with their labels)")
     ap.add_argument("--show", type=int, default=25)
     ap.add_argument("--run", default="ultrabert-380m-v8p3-d123")
     ap.add_argument("--ver", default="ultrabert-380m-v8p3-d123-ver3f")
@@ -201,7 +250,10 @@ def main() -> int:
                                      "(default: the saved layers of the released xlarge-u)")
     ap.add_argument("--tag", default="", help="filter: cache name suffix (with --layers)")
     a = ap.parse_args()
-    return check(a) if a.cmd == "check" else filt(a)
+    global EXTRA
+    if a.tag and (K / f"k4-labels-m1p3a-n500-{a.tag}-deepseek.json").exists():
+        EXTRA = (f"m1p3a-n500-{a.tag}",)
+    return check(a) if a.cmd == "check" else sample(a) if a.cmd == "sample" else filt(a)
 
 
 if __name__ == "__main__":

@@ -356,13 +356,15 @@ def k4_judge(name: str, judge: str = "astra") -> None:
     rows = json.loads((K / f"k4-open-{name}.json").read_text())
     spec = load_annotators([judge])[judge]
     items, keyed = [], []
+    # the judge cache is keyed by item id alone: another fact set on the same texts needs its own ids
+    sfx = "k4open" if name == "m1p3a-n500" else f"k4open:{name}"
     for it, facts in zip(P["items"], rows):
         if not facts:
             continue
         rels = [{"name": p, "description": f"the head {p} the tail, in the passage's own words"}
                 for p in sorted({f["p"] for f in facts})]
         jf = [{"key": (frozenset({f["s"]}), f["p"], frozenset({f["o"]}))} for f in facts]
-        q = KGItem(id=f"{it['id']}:k4open", tokens=it["tokens"], sentence_spans=it["sentence_spans"],
+        q = KGItem(id=f"{it['id']}:{sfx}", tokens=it["tokens"], sentence_spans=it["sentence_spans"],
                    speakers=it.get("speakers"), participants=it["participants"], types=it["types"],
                    relations=rels, domain=it.get("domain") or "")
         q.layers = {"judge_prompt": judge_prompt({**it, "relations": rels}, jf)}
@@ -373,7 +375,7 @@ def k4_judge(name: str, judge: str = "astra") -> None:
     res = asyncio.run(_run(ann, items, f"k4-open-{judge}-c3"))
     out = []
     for tid, facts in keyed:
-        r = res.get(f"{tid}:k4open")
+        r = res.get(f"{tid}:{sfx}")
         v = r.payload if r is not None and r.ok else {}
         out.append({"id": tid, "judged": bool(v), "facts": [{**f, "verdict": v.get(n)} for n, f in enumerate(facts)]})
     (K / f"k4-labels-{name}{'' if judge == 'astra' else '-' + judge}.json").write_text(json.dumps(out))
