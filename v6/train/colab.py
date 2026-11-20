@@ -1195,6 +1195,12 @@ POST_JOBS = {
                " --lists-from {ev} --lists-run {ev}-ver3own --teach-run {ev}-ver3own --warm rel --lr 2e-4 --head-lr 8e-4"
                " --teacher-soft ultrabert-380m-v8p3-d123-ver3f,deberta-v3-large-v8p3-d123-ver3f --kd 0.8 --soft-weight 1.0"
                " --candidates 2000000 --full --enc-lr 1e-4 --upload",
+    # the tiny's own-candidate verifier again, conversations 3x and negation weighted 4 (M3: first-person
+    # turns and negated facts), read on a held conversation slice too; lists and teacher files from -ver3own
+    "ver3conv": "python -m v6.train.verifier3 train --run {ev} --out-run {ev}-ver3conv --data verifier_v3full.json"
+                " --lists-from {ev} --lists-run {ev}-ver3own --teach-run {ev}-ver3own --warm rel --lr 2e-4 --head-lr 8e-4"
+                " --teacher-soft ultrabert-380m-v8p3-d123-ver3f,deberta-v3-large-v8p3-d123-ver3f --kd 0.8 --soft-weight 1.0"
+                " --candidates 2000000 --full --enc-lr 1e-4 --conv-repeat 3 --neg-weight 4 --held-conv 300 --upload",
     # plan r4 stage 6: v8 teacher labels, probe on both teachers: one process on a spread of each set, then two
     # processes side by side (throughput and memory decide the processes per VM and the VMs)
     "tlprobe": "for R in ultrabert-380m-v8p3-d123 deberta-v3-large-v8p3-d123; do"

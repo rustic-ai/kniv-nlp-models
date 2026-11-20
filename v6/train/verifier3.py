@@ -729,8 +729,16 @@ def train(args) -> int:
     train_recs = [r for r in recs if r["split"] == "train"]
     if args.limit:
         train_recs = train_recs[:args.limit]
+    if args.conv_repeat > 1:        # conversation records seen this many times per epoch
+        conv = [r for r in train_recs if r.get("speakers")]
+        train_recs = train_recs + conv * (args.conv_repeat - 1)
+        print(f"{len(conv):,} conversation records repeated {args.conv_repeat}x", flush=True)
     H = held_sets(recs, extra, tok, bank, args)
     held = {s: f(random.Random(1)) for s, (_, f) in H.items()}
+    if args.held_conv:              # V1c's held-out sets have no conversations at all: a slice of the held split's
+        pool = [r for r in recs if r["split"] == "held" and r.get("speakers")]
+        pick = random.Random(3).sample(pool, min(args.held_conv, len(pool)))
+        held["held_conv"] = [q for r in pick for q in record_passes(r, None, tok, bank, args.budget, args.cap, random.Random(1))]
     print(f"{len(train_recs):,} training records; held out as V1c: "
           + ", ".join(f"{s} {sum(1 for p in ps for x in p['slots'] if x['key'] is not None):,} kept candidates "
                       f"in {len(ps):,} passes" for s, ps in held.items()), flush=True)
@@ -771,7 +779,8 @@ def train(args) -> int:
         res = {}
         for s, ps in held.items():
             r = read(predict(model, ps, tok.pad_token_id, device, budget2))
-            res.update({(f"long_{k}" if s == "held_long" else k): v for k, v in r.items()})
+            pre = {"held_long": "long_", "held_conv": "conv_"}.get(s, "")
+            res.update({f"{pre}{k}": v for k, v in r.items()})
         return res
     res = evaluate()                     # step 0: the warm start
     curve.append({"seen": 0, **res})
@@ -1118,6 +1127,8 @@ def main() -> int:
     ap.add_argument("--probe", type=int, default=0)
     ap.add_argument("--dev-limit", type=int, default=4000)
     ap.add_argument("--neg-weight", type=float, default=2.0)
+    ap.add_argument("--conv-repeat", type=int, default=1, help="train: conversation records seen this many times per epoch")
+    ap.add_argument("--held-conv", type=int, default=0, help="train: held-split conversation records read at each eval (0: none)")
     ap.add_argument("--hedge-weight", type=float, default=1.5)
     ap.add_argument("--seed", type=int, default=13)
     ap.add_argument("--upload", action="store_true")
