@@ -47,6 +47,22 @@ def analysed() -> list[dict]:
     return out
 
 
+def analysed_kniv(path: str) -> list[dict]:
+    """The 500 M1 windows analysed by a released model directory (``Kniv``):
+    a student's own linguistic layer, for its schema-free facts."""
+    from kniv_v7.runtime import Kniv
+    kn = Kniv(path)
+    out = []
+    for it in pickle.loads(ITEMS.read_bytes())["items"]:
+        w = {"tokens": _lit(it["tokens"]), "sentence_spans": _lit(it["sentence_spans"])}
+        if it.get("speakers"):
+            w["sentence_speakers"] = _lit(it["speakers"])
+        r = kn.window(w, [], None, True, kn.top)
+        r["id"] = it["id"]
+        out.append(r)
+    return out
+
+
 def key(s, p, o) -> tuple:
     return (s.lower(), p.lower(), o.lower())
 
@@ -117,8 +133,8 @@ def filt(a) -> int:
     import pickle as pk
     import numpy as np
     from ..infer import Extractor
-    cache = K / f"o-decode-{a.ver}.pkl"
-    win = analysed()
+    cache = K / f"o-decode-{a.ver}{'-' + a.tag if a.tag else ''}.pkl"
+    win = analysed_kniv(a.layers) if a.layers else analysed()
     items = {it["id"]: it for it in pickle.loads(ITEMS.read_bytes())["items"]}
     if cache.exists():
         scored = pk.loads(cache.read_bytes())
@@ -181,6 +197,9 @@ def main() -> int:
     ap.add_argument("--run", default="ultrabert-380m-v8p3-d123")
     ap.add_argument("--ver", default="ultrabert-380m-v8p3-d123-ver3f")
     ap.add_argument("--device", default="cpu")
+    ap.add_argument("--layers", help="filter: a released model directory whose linguistic layer to decode "
+                                     "(default: the saved layers of the released xlarge-u)")
+    ap.add_argument("--tag", default="", help="filter: cache name suffix (with --layers)")
     a = ap.parse_args()
     return check(a) if a.cmd == "check" else filt(a)
 
