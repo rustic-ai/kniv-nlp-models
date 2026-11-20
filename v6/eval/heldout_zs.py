@@ -276,7 +276,8 @@ def main() -> int:
         ex.unseen_offset = dep - SHIFT
         ex.top = max(ex.top, 4)
         if ver:
-            vname = (f"{base_run}-ver2" if "+v2" in run else f"{base_run}-ver3f" if "+v3f" in run else f"{base_run}-ver3" if "+v3" in run
+            # KNIV_ZS_VERIFIER names the verifier outright (a student's, e.g. RUN-ver3own) for every "+ver@" run
+            vname = os.environ.get("KNIV_ZS_VERIFIER") or (f"{base_run}-ver2" if "+v2" in run else f"{base_run}-ver3f" if "+v3f" in run else f"{base_run}-ver3" if "+v3" in run
                      else f"{base_run}-ver1{'c' if '+v1c' in run else ''}")
             ex.use_verifier(vname, threshold=float(ver))   # "+v1c": V1c; "+v2": the shared-pass verifier; "+v3": the list verifier; "+v3f": its full run
             ex.margin_shift = SHIFT
