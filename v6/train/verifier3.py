@@ -477,13 +477,23 @@ def record_passes(rec, extra, tok, bank, budget, cap, rng=None, keep=None, cache
 
 # ── model ──────────────────────────────────────────────────────────
 class Verifier3(nn.Module):
-    def __init__(self, base, r: int = 64, hidden: int = 512, n_out: int = len(VERDICTS_K)):
+    def __init__(self, base, r: int = 64, hidden: int = 512, n_out: int = len(VERDICTS_K), own=None):
+        """``own``: a second, separately loaded copy of the base run whose
+        encoder and relation pooling the verifier fine-tunes (the full form);
+        without it the verifier is an adapter on the shared frozen base."""
         super().__init__()
         from .model import RelationAdapter
         self.base = base
         for p in base.parameters():
             p.requires_grad_(False)
-        self.ver = RelationAdapter(base.encoder, r)
+        self.own = own
+        if own is not None:                 # the copy's transformer layers train; embeddings and pooling stay the base's
+            for p in own.parameters():
+                p.requires_grad_(False)
+            for k, p in own.encoder.named_parameters():
+                if "embeddings" not in k:
+                    p.requires_grad_(True)
+        self.ver = RelationAdapter((own or base).encoder, r)
         H = base.encoder.config.hidden_size
         self.head = nn.Sequential(nn.LayerNorm(4 * H), nn.Linear(4 * H, hidden), nn.GELU(),
                                   nn.Dropout(0.1), nn.Linear(hidden, n_out))
@@ -492,11 +502,19 @@ class Verifier3(nn.Module):
         """V1c's adapter and head."""
         self.ver.load_state_dict(ck["ver"]); self.head.load_state_dict(ck["head"])
 
+    def own_params(self):
+        return [p for p in self.own.parameters() if p.requires_grad] if self.own is not None else []
+
     def trainable(self):
-        return list(self.ver.parameters()) + list(self.head.parameters())
+        return list(self.ver.parameters()) + list(self.head.parameters()) + self.own_params()
+
+    def own_state(self) -> dict:
+        if self.own is None:
+            return {}
+        return {"encoder": {k: v.detach().cpu() for k, v in self.own.encoder.named_parameters() if v.requires_grad}}
 
     def forward(self, b: dict) -> torch.Tensor:
-        base = self.base
+        base = self.own if self.own is not None else self.base
         if getattr(base, "rel_lora", None) is not None:
             base.rel_lora.on = False
         self.ver.on = True
@@ -617,7 +635,12 @@ def read(pred: dict) -> dict:
 
 def load_v3(path: Path, base, device) -> "Verifier3":
     ck = torch.load(path, map_location="cpu", weights_only=False)
-    m = Verifier3(base, r=ck["rank"], n_out=len(ck.get("verdicts", VERDICTS_K))).to(device)
+    own = None
+    if ck.get("own"):                       # the full form: its own fine-tuned copy of the base run
+        from .gold_eval import HF_REPO, load_run
+        own = load_run(ck["base_run"], HF_REPO, device)[0]
+        own.encoder.load_state_dict(ck["own"]["encoder"], strict=False)
+    m = Verifier3(base, r=ck["rank"], n_out=len(ck.get("verdicts", VERDICTS_K)), own=own).to(device)
     m.ver.load_state_dict(ck["ver"]); m.head.load_state_dict(ck["head"])
     m.budget, m.cap = int(ck.get("budget", 448)), int(ck.get("cap", 256))
     return m.eval()
@@ -705,19 +728,29 @@ def train(args) -> int:
     print(f"{len(train_recs):,} training records; held out as V1c: "
           + ", ".join(f"{s} {sum(1 for p in ps for x in p['slots'] if x['key'] is not None):,} kept candidates "
                       f"in {len(ps):,} passes" for s, ps in held.items()), flush=True)
-    model = Verifier3(base, r=args.rank, n_out=len(verdicts)).to(device)
+    own = None
+    if args.full:
+        from .gold_eval import load_run
+        own = load_run(args.run, args.repo, device, args.local)[0]
+        print(f"full form: a second copy of {args.run}, its encoder's transformer layers trained "
+              f"({sum(p.numel() for k, p in own.encoder.named_parameters() if 'embeddings' not in k) / 1e6:.1f}M)", flush=True)
+    model = Verifier3(base, r=args.rank, n_out=len(verdicts), own=own).to(device)
     if args.warm == "v1c":
         model.warm_start(_v1c_ck(args))
     elif args.warm == "rel":                 # V1's start: the adapter as the run's relation pass, a fresh head
-        rl = base.rel_lora
+        rl = (own or base).rel_lora
         st = {f"A.{k}": v for k, v in rl.A.items()}
         st.update({f"B.{k}": v for k, v in rl.B.items()})
         model.ver.load_grown(st, "")
         print(f"adapter started from {args.run}'s relation adapter, fresh head", flush=True)
     else:
         print("fresh adapter and head (no warm start)", flush=True)
-    opt = torch.optim.AdamW([{"params": list(model.ver.parameters()), "lr": args.lr},
-                             {"params": list(model.head.parameters()), "lr": args.head_lr}], weight_decay=0.01)
+    groups = [{"params": list(model.ver.parameters()), "lr": args.lr},
+              {"params": list(model.head.parameters()), "lr": args.head_lr}]
+    lrs = [args.lr, args.head_lr]
+    if own is not None:
+        groups.append({"params": model.own_params(), "lr": args.enc_lr}); lrs.append(args.enc_lr)
+    opt = torch.optim.AdamW(groups, weight_decay=0.01)
     w = torch.tensor([1.0, 1.0, args.neg_weight] + [args.hedge_weight] * (len(verdicts) - 3), device=device)
     out = Path(args.out_dir or f"data/v6-eval/checkpoints/{args.out_run}")
     out.mkdir(parents=True, exist_ok=True)
@@ -766,7 +799,7 @@ def train(args) -> int:
         b = collate(bt, tok.pad_token_id, device)
         # learning rate by candidates seen: 3% warm-up, then linear to zero at the target
         f = min(1.0, seen / (0.03 * args.candidates)) * max(0.0, 1 - seen / args.candidates)
-        for g, lr in zip(opt.param_groups, (args.lr, args.head_lr)):
+        for g, lr in zip(opt.param_groups, lrs):
             g["lr"] = lr * max(f, 0.02)
         with torch.autocast(device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"):
             lg = model(b)
@@ -798,10 +831,10 @@ def train(args) -> int:
             print(f"eval {step} seen {seen:,}: {json.dumps({k: round(v, 4) for k, v in res.items()})}", flush=True)
             if res["auc_expressed"] > best:
                 best = res["auc_expressed"]
-                torch.save({"form": "v3", "ver": model.ver.state_dict(), "head": model.head.state_dict(),
+                torch.save({"form": "v3", "ver": model.ver.state_dict(), "head": model.head.state_dict(), "own": model.own_state(),
                             "base_run": args.run, "rank": args.rank, "step": step, "seen": seen, "eval": res,
                             "data": args.data, "lists_from": getattr(args, "lists_from", None) or args.run,
-                            "warm": args.warm, "teacher_soft": args.teacher_soft, "kd": args.kd, "verdicts": verdicts, "budget": args.budget, "cap": args.cap},
+                            "warm": args.warm, "full": bool(args.full), "teacher_soft": args.teacher_soft, "kd": args.kd, "verdicts": verdicts, "budget": args.budget, "cap": args.cap},
                            out / "verifier.pt")
             (out / "curve.json").write_text(json.dumps(curve))
             (out / "status.json").write_text(json.dumps({"state": "running", "step": step, "seen": seen,
@@ -809,6 +842,8 @@ def train(args) -> int:
     # order check: every list reshuffled, on the best checkpoint
     ck = torch.load(out / "verifier.pt", map_location=device, weights_only=False)
     model.ver.load_state_dict(ck["ver"]); model.head.load_state_dict(ck["head"])
+    if ck.get("own"):
+        own.encoder.load_state_dict(ck["own"]["encoder"], strict=False)
     orders = {}
     for s, (_, f) in H.items():
         a = predict(model, held[s], tok.pad_token_id, device, budget2)
@@ -1082,6 +1117,8 @@ def main() -> int:
     ap.add_argument("--teacher-ver", help="teach: the teacher's V3 verifier run (its base is --run)")
     ap.add_argument("--teacher-soft", help="train: comma-separated teacher verifier runs whose teach files give the soft targets")
     ap.add_argument("--teach-run", help="train: the runs-repo folder holding the teach files (default --out-run)")
+    ap.add_argument("--full", action="store_true", help="train: fine-tune a separate copy of the run's encoder (full form)")
+    ap.add_argument("--enc-lr", type=float, default=5e-5, help="train --full: the encoder copy's learning rate")
     ap.add_argument("--kd", type=float, default=0.0, help="train: share of the labelled loss taken by the teachers' probabilities")
     a = ap.parse_args()
     if a.cmd == "teach":

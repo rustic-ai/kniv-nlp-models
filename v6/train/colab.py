@@ -1177,6 +1177,11 @@ POST_JOBS = {
               " --data verifier_v3full.json --lists-from ultrabert-380m-v8p3-d123 --lists-run ultrabert-380m-v8p3-d123-ver3"
               " --warm rel --lr 2e-4 --head-lr 8e-4 --teacher-soft ultrabert-380m-v8p3-d123-ver3f,deberta-v3-large-v8p3-d123-ver3f"
               " --kd 0.8 --soft-weight 1.0 --candidates 1500000 --upload",
+    # the student verifier, fourth try: the full form (a copy of the student's encoder whose transformer layers
+    # train, embeddings and pooling shared; ver3kd8 at 0.816 / 0.729 was the frozen form's ceiling), at two
+    # encoder learning rates
+    "ver3ff": "python -m v6.train.verifier3 train --run {ev} --out-run {ev}-ver3ff --data verifier_v3full.json --lists-from ultrabert-380m-v8p3-d123 --lists-run ultrabert-380m-v8p3-d123-ver3 --warm rel --lr 2e-4 --head-lr 8e-4 --teacher-soft ultrabert-380m-v8p3-d123-ver3f,deberta-v3-large-v8p3-d123-ver3f --teach-run {ev}-ver3kd --kd 0.8 --soft-weight 1.0 --candidates 1500000 --full --enc-lr 5e-5 --upload;"
+              " python -m v6.train.verifier3 train --run {ev} --out-run {ev}-ver3ff1 --data verifier_v3full.json --lists-from ultrabert-380m-v8p3-d123 --lists-run ultrabert-380m-v8p3-d123-ver3 --warm rel --lr 2e-4 --head-lr 8e-4 --teacher-soft ultrabert-380m-v8p3-d123-ver3f,deberta-v3-large-v8p3-d123-ver3f --teach-run {ev}-ver3kd --kd 0.8 --soft-weight 1.0 --candidates 1500000 --full --enc-lr 1e-4 --upload",
     # plan r4 stage 6: v8 teacher labels, probe on both teachers: one process on a spread of each set, then two
     # processes side by side (throughput and memory decide the processes per VM and the VMs)
     "tlprobe": "for R in ultrabert-380m-v8p3-d123 deberta-v3-large-v8p3-d123; do"
