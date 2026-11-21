@@ -28,6 +28,10 @@ _RETRYABLE = ("rate", "timeout", "timed out", "429", "500", "502", "503",
               "504", "overloaded", "connection")
 
 
+class CacheMismatch(RuntimeError):
+    """A cached answer whose prompt differs from the one being sent."""
+
+
 class EmptyResponse(Exception):
     """Model returned no usable content.
 
@@ -253,6 +257,15 @@ class LLMAnnotator:
         n_ent = len(item.entities) if getattr(item, "entities", None) else None
         cached = self.cache.get(self.spec.name, layer, item.id)
         if cached is not None:
+            # The cache is keyed by item id; the prompt's hash, stored with
+            # every entry written since, catches an id reused for different
+            # content (another candidate set on the same text), which would
+            # otherwise return the other content's answers.
+            h = cached.get("prompt_hash")
+            if h is not None and h != self.prompt_hash(layer, item):
+                raise CacheMismatch(
+                    f"{self.spec.name}/{layer}/{item.id}: cached answer is for another prompt; "
+                    "give this content its own item id or prompt version")
             payload, err, kind = validate_payload(
                 layer, cached.get("payload"), n, n_ent)
             return AnnotationResult(
@@ -330,10 +343,17 @@ class LLMAnnotator:
             queue_ms=(t0 - t_queued) * 1000,
         )
 
+    def prompt_hash(self, layer: str, item) -> str:
+        """Hash of the messages sent for ``item`` (system and user turns)."""
+        import hashlib
+        msgs = self.build_messages(layer, item)
+        return hashlib.sha256(json.dumps(msgs, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+
     async def annotate_and_cache(self, layer: str, item) -> AnnotationResult:
         res = await self.annotate(layer, item)
         if not res.cached and res.ok:
             self.cache.put(self.spec.name, layer, item.id, {
+                "prompt_hash": self.prompt_hash(layer, item),
                 "payload": (res.payload if layer != "dep" else
                             [{"head": h, "rel": r} for h, r
                              in zip(res.payload["heads"], res.payload["rels"])]),
