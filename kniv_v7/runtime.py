@@ -44,16 +44,18 @@ SPAN_MAX_WIDTH = 12
 # ── backends ─────────────────────────────────────────────────────────
 class OnnxBackend:
     """The eight graphs in onnxruntime. ``variant="fp16"``: the encoder
-    graphs in half precision; ``int8=True``: every graph a release ships in
-    INT8 (``plain`` and ``marker``; in the small students the head graphs
-    too), ``label`` in FP16."""
+    graphs in half precision; ``int8=True``: the quantized graphs a release
+    ships: 8-bit block-wise (``-q8e``: ``MatMulNBits`` linears, per-row INT8
+    embedding tables) where present (v8: ``plain``, ``marker``,
+    ``verifier``), else INT8 (``plain`` and ``marker``; in the small
+    students the head graphs too), ``label`` in FP16."""
 
     def __init__(self, onnx_dir: Path, int8: bool = False, providers=None, variant: str | None = None):
         import onnxruntime as ort
         self.dir = Path(onnx_dir)
-        # int8: the INT8 encoder graphs, the label graph (run once per schema)
-        # in FP16.
-        self.variant = variant or ("int8,fp16" if int8 else None)
+        # int8: the 8-bit block-wise graphs, else INT8; the label graph (run
+        # once per schema) in FP16.
+        self.variant = variant or ("q8e,int8,fp16" if int8 else None)
         self.providers = providers or ["CPUExecutionProvider"]
         self._ort, self._sess = ort, {}
 

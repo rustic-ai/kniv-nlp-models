@@ -48,7 +48,13 @@ def run_preds(run: str, n: int, path: Path) -> list[list[dict]]:
 SAMPLE = "tinythr"     # judged as m1_precision's run "tinythr-dev-500"
 
 
-def build_sample(P: dict, n: int, cut: float) -> None:
+def sample_name(run: str) -> str:
+    """The judged sample's name: the tiny's first sample kept "tinythr"; any
+    other run gets its own (the judge's item ids and label files carry it)."""
+    return SAMPLE if run == "ettin-17m-s-v8f3t" else f"thr-{run}"
+
+
+def build_sample(P: dict, n: int, cut: float, name: str = SAMPLE) -> None:
     """Preds file of ``n`` random dev texts (seed 7) with every candidate at p >= ``cut``,
     for ``m1_precision judge --run tinythr --set dev:500``."""
     import random
@@ -57,20 +63,21 @@ def build_sample(P: dict, n: int, cut: float) -> None:
     pick = sorted(random.Random(7).sample(ids, n))
     by_id = dict(zip(P["ids"], P["cands"]))
     keep = [[c for c in by_id[i] if c["p"] is None or c["p"] >= cut] for i in pick]
-    d = {"run": SAMPLE, "items": [items[i] for i in pick],
+    d = {"run": name, "items": [items[i] for i in pick],
          "preds": {"ver": [sorted({c["key"] for c in k}, key=str) for k in keep]},
          "margins": {"ver": [{c["key"]: c["p"] if c["p"] is not None else 1.0 for c in k} for k in keep]}}
-    (OUT / f"preds-{SAMPLE}-dev-500.pkl").write_bytes(pickle.dumps(d))
+    (OUT / f"preds-{name}-dev-500.pkl").write_bytes(pickle.dumps(d))
     print(f"sample: {n} texts, {sum(map(len, keep))} candidates at p >= {cut}")
 
 
-def read_sample() -> None:
+def read_sample(name: str = SAMPLE, margins: dict | None = None) -> None:
     """Precision, true facts per text and recall against the judged pool of the
     sampled texts (teacher facts plus the tiny's candidates), per threshold."""
-    d = pickle.loads((OUT / f"preds-{SAMPLE}-dev-500.pkl").read_bytes())
+    d = pickle.loads((OUT / f"preds-{name}-dev-500.pkl").read_bytes())
+    ms = d["margins"]["ver"] if margins is None else [margins.get(it["id"], {}) for it in d["items"]]
     for judge in ("astra", "deepseek", "both"):
-        L = json.loads(labels_path(f"{SAMPLE}-dev-500", judge, "c3").read_text())
-        texts = [(t, d["margins"]["ver"][i]) for i, t in enumerate(L["texts"]) if t["judged"]]
+        L = json.loads(labels_path(f"{name}-dev-500", judge, "c3").read_text())
+        texts = [(t, ms[i]) for i, t in enumerate(L["texts"]) if t["judged"]]
         pool = sum(f["verdict"] in POSITIVE for t, _ in texts for f in t["facts"])
         print(f"## {judge}: {len(texts)} judged texts, pool {pool} expressed facts")
         print("| threshold | kept | P | true facts per text | R (pool) | F1 |\n|---|---|---|---|---|---|")
@@ -95,14 +102,22 @@ def main() -> int:
     ap.add_argument("--sample", type=int, help="write a judging sample of this many texts")
     ap.add_argument("--cut", type=float, default=0.2)
     ap.add_argument("--read", action="store_true", help="read the judged sample")
+    ap.add_argument("--rescore", action="store_true",
+                    help="with --read: the sample's candidates at KNIV_VERIFIER's probabilities "
+                         "(another verifier on the same extractor and texts)")
     a = ap.parse_args()
-    if a.read:
-        read_sample()
-        return 0
     ver = os.environ.get("KNIV_VERIFIER", f"{a.run}-ver1")
+    if a.read:
+        margins = None
+        if a.rescore:
+            P = run_preds(a.run, a.n, OUT / f"thr-{ver}-dev-500.pkl")
+            margins = {i: {c["key"]: c["p"] if c["p"] is not None else 1.0 for c in cs}
+                       for i, cs in zip(P["ids"], P["cands"])}
+        read_sample(sample_name(a.run), margins)
+        return 0
     P = run_preds(a.run, a.n, OUT / f"thr-{ver}-dev-500.pkl")
     if a.sample:
-        build_sample(P, a.sample, a.cut)
+        build_sample(P, a.sample, a.cut, sample_name(a.run))
         return 0
     by_id = dict(zip(P["ids"], P["cands"]))
     res = {}

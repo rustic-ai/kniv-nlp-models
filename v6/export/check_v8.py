@@ -2,7 +2,7 @@
 verifier) against ``v6.infer.Extractor`` with the same verifier, end to end.
 
     uv run --extra export python -m v6.export.check_v8 --release release-v8/ettin-17m \
-        --run ettin-17m-s-v8f3t --ver ettin-17m-s-v8f3t-ver3own [--n 200] [--int8]
+        --run ettin-17m-s-v8f3t --ver ettin-17m-s-v8f3t-ver3own [--n 200] [--int8 | --variant int8,fp16]
 
 On M1's short texts (prose and conversations, each with its own schema and
 entity types) and the M3 hand set: entities (their first mention), facts
@@ -40,7 +40,8 @@ def main() -> int:
     ap.add_argument("--run", required=True)
     ap.add_argument("--ver", required=True)
     ap.add_argument("--n", type=int, default=200)
-    ap.add_argument("--int8", action="store_true")
+    ap.add_argument("--int8", action="store_true", help="the release's quantized graphs (q8e, else INT8)")
+    ap.add_argument("--variant", help="a graph fallback chain instead, e.g. int8,fp16 (reports agreement)")
     ap.add_argument("--open", action="store_true", help="also the schema-free facts (linguistic layer)")
     a = ap.parse_args()
     from kniv_v7.runtime import Kniv
@@ -49,7 +50,8 @@ def main() -> int:
     ex = Extractor(a.run)
     ex.use_verifier(a.ver, threshold=0.6)
     ex.ver_on = True
-    kn = Kniv(a.release, int8=a.int8)
+    kn = Kniv(a.release, int8=a.int8, variant=a.variant)
+    a.int8 = a.int8 or bool(a.variant)
     assert kn.verifier is not None, "release has no verifier"
     assert abs(ex.ver_veto - kn.ver_veto) < 1e-9, (ex.ver_veto, kn.ver_veto)
     assert ex.ver_speakers == kn.ver_speakers, (ex.ver_speakers, kn.ver_speakers)
