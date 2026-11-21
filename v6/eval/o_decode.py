@@ -3,7 +3,7 @@ K4's judged facts on the 500 M1 texts (plan r4, decision 11).
 
     uv run python -m v6.eval.o_decode check      # decoder on the saved layers against K4's facts
     uv run python -m v6.eval.o_decode filter --run RUN --ver RUN-ver3f --device mps
-    uv run python -m v6.eval.o_decode sample --layers DIR --tag T --n 200   # then r4_checks k4-judge --name m1p3a-n500-T
+    uv run python -m v6.eval.o_decode sample [--layers DIR] --tag T --n 200   # then r4_checks k4-judge --name m1p3a-n500-T
     uv run python -m v6.eval.o_decode filter ... --layers DIR --tag T --sampled   # read on the sampled texts only
 
 K4's decoder was a scratch script; its facts and judged labels are kept
@@ -143,7 +143,7 @@ def sample(a) -> int:
     decodes a fact; their facts K4 never had, written as ``k4-open-m1p3a-n500-TAG``
     for ``r4_checks k4-judge`` (texts outside the sample: no facts, no call)."""
     import random
-    win = analysed_kniv(a.layers)
+    win = analysed_kniv(a.layers) if a.layers else analysed()      # default: the released xlarge-u's saved layers
     L = labels("astra")
     dec = {w["id"]: decode(w) for w in win}
     frame = sorted(i for i in L if dec.get(i))
