@@ -104,6 +104,8 @@ def main() -> int:
 
     for g in ("plain", "marker"):
         p = d / f"{g}-int8.onnx"
+        if not p.exists():                # releases whose encoders ship block-wise 8-bit (q8e) instead
+            continue
         before = p.stat().st_size
         m = onnx.load(str(p))
         n = int8_tables(m, 100_000)
