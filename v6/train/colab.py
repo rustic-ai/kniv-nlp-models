@@ -1185,6 +1185,16 @@ POST_JOBS = {
     # the student verifier on the student's own candidates: the tiny's relation pass builds the lists (its
     # -ver3ff1 routes them as deployed: 3.4x UltraBERT's per record, mostly false), both teachers' V3f score them,
     # and the full form trains on them (on 80 judged dev texts -ver3ff1 kept 0.47 GPT-6 precision at 0.6)
+    # teacher upgrade T2 (docs/kniv-v8-teacher-upgrade-plan.md): UltraBERT's V3f retrained on both teachers'
+    # V3f mean probabilities (the files job ver3kd wrote over UltraBERT's lists) in place of V1c's, with a
+    # conversation slice in every reading; learning rates 1x, 2x, 4x of V3f's at 300k candidates each
+    "ver3gsweep": " ; ".join(
+        f"python -m v6.train.verifier3 train --run {{ev}} --out-run {{ev}}-ver3g{m}x  --data verifier_v3full.json --lists-run {{ev}}-ver3 --teach-run ettin-17m-s-v8f3t-ver3kd --teacher-soft ultrabert-380m-v8p3-d123-ver3f,deberta-v3-large-v8p3-d123-ver3f --kd 0.8 --soft-weight 1.0 --held-conv 300"
+        f" --lr {5e-5 * m:g} --head-lr {2e-4 * m:g} --candidates 300000 --eval-every 50000 --upload"
+        for m in (1, 2, 4)),
+    # the full run at the sweep's rate (set LR / HLR), V3f's length
+    "ver3g": "python -m v6.train.verifier3 train --run {ev} --out-run {ev}-ver3g  --data verifier_v3full.json --lists-run {ev}-ver3 --teach-run ettin-17m-s-v8f3t-ver3kd --teacher-soft ultrabert-380m-v8p3-d123-ver3f,deberta-v3-large-v8p3-d123-ver3f --kd 0.8 --soft-weight 1.0 --held-conv 300"
+             " --lr LR --head-lr HLR --candidates 760000 --upload",
     "ver3own": "python -m v6.train.verifier3 prep --run {ev} --route-ver {ev}-ver3ff1 --data verifier_v3full.json"
                " --out-run {ev}-ver3own --upload &&"
                " python -m v6.train.verifier3 teach --run ultrabert-380m-v8p3-d123 --teacher-ver ultrabert-380m-v8p3-d123-ver3f"
