@@ -138,13 +138,14 @@ def main() -> int:
     lit_items = load_coref_items()
     types = sorted({t for it in cn for t, _, _ in it["spans"]})
     res = {}
-    for v in ["fp32"] + args.variants.split(","):
+    sep = ";" if ";" in args.variants else ","     # ";": each variant a fallback chain ("q8e,int8,fp16")
+    for v in ["fp32"] + args.variants.split(sep):
         k = Kniv(args.release, variant=None if v == "fp32" else v)
         r = {**ud(k, ud_items), **redocred(k, rd_items, rels), **crossner(k, cn, types),
              **ner(k, ner_items), **srl(k, srl_rows), **litbank(k, lit_items)}
         res[v] = {m: round(x, 4) for m, x in r.items()}
         print(v, res[v], flush=True)
-    for v in args.variants.split(","):
+    for v in args.variants.split(sep):
         res[f"drop_{v}"] = {m: round(res["fp32"][m] - res[v][m], 4) for m in res["fp32"]}
         res[f"pass_{v}"] = all(d <= 0.01 for d in res[f"drop_{v}"].values())
     print(json.dumps(res, indent=1))

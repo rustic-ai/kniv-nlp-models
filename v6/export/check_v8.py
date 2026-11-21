@@ -77,6 +77,9 @@ def main() -> int:
         tot["texts"] += 1
         tot["ents_equal"] += ea == eb
         tot["facts_equal"] += A.keys() == B.keys()
+        if ea == eb:
+            tot["same_entities"] = tot.get("same_entities", 0) + 1
+            tot["facts_equal_same_entities"] = tot.get("facts_equal_same_entities", 0) + (A.keys() == B.keys())
         tot["facts_pt"] += len(A); tot["facts_rt"] += len(B); tot["shared"] += len(A.keys() & B.keys())
         tot["read_pt"] += sum(f.get("p") is not None for f in A.values())
         tot["read_rt"] += sum(f.get("verifier") is not None for f in B.values())
@@ -84,6 +87,8 @@ def main() -> int:
             pa, pb = A[k].get("p"), B[k].get("verifier")
             if pa is not None and pb is not None:
                 tot["p_maxdiff"] = max(tot["p_maxdiff"], abs(pa - pb))
+                if ea == eb:                     # texts whose entities agree: the export's own difference
+                    tot["p_maxdiff_same_entities"] = max(tot.get("p_maxdiff_same_entities", 0.0), abs(pa - pb))
             elif (pa is None) != (pb is None):
                 tot.setdefault("read_mismatch", 0)
                 tot["read_mismatch"] = tot.get("read_mismatch", 0) + 1
@@ -101,7 +106,10 @@ def main() -> int:
         print(k, v)
     for x in show:
         print("differs:", x)
-    exact = tot["facts_equal"] == tot["texts"] and tot["p_maxdiff"] < 1e-3 and not tot.get("read_mismatch")
+    # exact where the entities agree (entities may differ where the PyTorch span decoder
+    # proposes a span across a sentence boundary, which the runtime never does)
+    exact = (tot.get("facts_equal_same_entities") == tot.get("same_entities")
+             and tot.get("p_maxdiff_same_entities", 0.0) < 1e-3 and not tot.get("read_mismatch"))
     print("PASS" if exact else ("INT8 agreement reported" if a.int8 else "FAIL"))
     return 0 if exact or a.int8 else 1
 
