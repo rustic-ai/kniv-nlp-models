@@ -116,6 +116,13 @@ def main() -> int:
     meta = {"run": a.run, "verifier": a.ver, "form": "v3", "full": ver.own is not None, "budget": ver.budget,
             "cap": ver.cap, "max_pass": V.MAX_PASS, "verdicts": V.VERDICTS_K, "opset": OPSET,
             "inputs": INS, "parity": {"graph_vs_module": graph_diff, **stats, "slots": n}}
+    # the relations it decides (as Extractor.use_verifier: the checkpoint's training data) and their bank texts
+    from ..label_bank import load as load_bank
+    from ..train.verifier import trained_relations
+    ck = torch.load(CKPT_DIR / a.ver / "verifier.pt", map_location="cpu", weights_only=False)
+    tr = sorted(trained_relations(ck.get("data", "verifier_v1.json")))
+    desc = {r["name"]: r.get("description") or "" for r in load_bank()["relations"]}
+    meta["trained"], meta["descriptions"] = tr, {n: desc.get(n, "") for n in tr}
     (a.out / "verifier_meta.json").write_text(json.dumps(meta, indent=1))
     for k, v in paths.items():
         print(f"  {v.name}: {v.stat().st_size / 1e6:.1f} MB" + (f" + {(v.parent / (v.name + '.data')).stat().st_size / 1e6:.1f} MB data"

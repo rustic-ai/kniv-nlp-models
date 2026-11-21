@@ -368,12 +368,17 @@ def span_candidates(sent: np.ndarray, word_ok: np.ndarray) -> list[tuple[int, in
     return out
 
 
-def decode_spans(logits: np.ndarray, spans, offset: float = 0.0) -> list[tuple[int, int, int]]:
-    """Greedy flat decoding (``kdata.decode_spans``), one window."""
+def decode_spans(logits: np.ndarray, spans, offset: float = 0.0, proposals: set | None = None,
+                 boost: float = 0.0) -> list[tuple[int, int, int]]:
+    """Greedy flat decoding (``kdata.decode_spans``), one window.
+    ``proposals``: ``(start, end)`` spans the entity-mention head found; their
+    margin is raised by ``boost`` before the greedy pass."""
     if not len(logits):
         return []
     margin = logits[:, 1:] - logits[:, :1] - offset
     best, j = margin.max(1), margin.argmax(1)
+    if proposals and boost:
+        best = best + boost * np.array([sp in proposals for sp in spans], dtype=best.dtype)
     taken = np.zeros(max(e for _, e in spans) + 1, dtype=bool)
     out = []
     for i in np.argsort(-best, kind="stable"):
@@ -420,6 +425,7 @@ class Kniv:
         self.coref_bias = float(self.cal.get("coref_link_bias", 0.0))
         self.entity_coref = self.cal.get("entity_coref", "all")
         self.span_offset = float(self.cal.get("span_offset", 0.0))
+        self.span_boost = self.cal.get("span_boost")     # None: the span head alone
         self._label_cache: dict[tuple, np.ndarray] = {}
         self._rd = set(rd)
         # Entity types through their own label graph where the model has one (v8).
@@ -650,7 +656,12 @@ class Kniv:
                 lg = self.run("span", span_words=o["span_words"],
                               start=np.asarray([s for s, _ in cands], dtype=np.int64),
                               end=np.asarray([e for _, e in cands], dtype=np.int64), type_emb=temb)[0]
-                pred = decode_spans(lg, cands, self.span_offset)
+                props = None
+                if self.span_boost:             # the mention head's spans (BIO over the window's words)
+                    al, st = bio_constraints(ENT_TAGS)
+                    tags = [ENT_TAGS[x] for x in viterbi(log_softmax(o["ent"][0])[:W], al, st)]
+                    props = {(a, b) for _, a, b in bio_spans(tags)}
+                pred = decode_spans(lg, cands, self.span_offset, props, self.span_boost or 0.0)
             else:
                 pred = []
             ner = []
