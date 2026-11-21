@@ -79,9 +79,7 @@ def main() -> int:
     p = CKPT_DIR / a.ver / "verifier.pt"
     if not p.exists():
         p = Path(hf_hub_download(a.repo, f"{a.ver}/verifier.pt", local_dir=str(CKPT_DIR)))
-    ck = torch.load(p, map_location="cpu", weights_only=False)
-    model = V.Verifier3(base, r=64, n_out=len(VERDICTS_K)).to(device)
-    model.ver.load_state_dict(ck["ver"]); model.head.load_state_dict(ck["head"])
+    model = V.load_v3(p, base, device)      # its own rank and verdicts (DeBERTa's adapters are rank 16)
     b2 = a.batch_tokens ** 2 * a.batch
     shuf, fixed = _sets(recs, extra, tok, bank, a, False), _sets(recs, extra, tok, bank, a, True)
     res = {}

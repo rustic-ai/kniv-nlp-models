@@ -768,10 +768,11 @@ def score_m1(args) -> int:
     if not vp.exists():
         from huggingface_hub import hf_hub_download
         vp = Path(hf_hub_download(HF_REPO, f"{args.run}/verifier.pt", local_dir=str(CKPT_DIR)))
-    v3 = torch.load(vp, map_location="cpu", weights_only=False).get("form") == "v3"
-    if v3:                                  # the list verifier: each text's candidates in shared passes, fixed order
+    ck = torch.load(vp, map_location="cpu", weights_only=False)
+    v3 = ck.get("form") == "v3"
+    if v3:              # the list verifier: each text's candidates in shared passes, fixed order
         from . import verifier3 as V3
-        base3, tok, _, _, _ = load_run(V3.RUN, HF_REPO, device)
+        base3, tok, _, _, _ = load_run(ck.get("base_run") or V3.RUN, HF_REPO, device)   # its own teacher's encoder
         base3.eval()
         model = V3.load_v3(vp, base3, device)
     else:
