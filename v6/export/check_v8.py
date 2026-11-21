@@ -52,6 +52,7 @@ def main() -> int:
     kn = Kniv(a.release, int8=a.int8)
     assert kn.verifier is not None, "release has no verifier"
     assert abs(ex.ver_veto - kn.ver_veto) < 1e-9, (ex.ver_veto, kn.ver_veto)
+    assert ex.ver_speakers == kn.ver_speakers, (ex.ver_speakers, kn.ver_speakers)
     its = items(a.n)
     tot = {"texts": 0, "ents_equal": 0, "facts_equal": 0, "facts_pt": 0, "facts_rt": 0, "shared": 0,
            "read_pt": 0, "read_rt": 0, "p_maxdiff": 0.0, "open_pt": 0, "open_rt": 0, "open_shared": 0}

@@ -151,6 +151,9 @@ class Extractor:
         # 0.02 cost it 0.5 F1 on Re-DocRED test).
         self.ver_veto = float(cal.get("ver_veto", 0.05))
         self.ver_veto_frozen = True     # False: the verifier decides those too (guard-rail readings)
+        # "margin": a candidate with a speaker argument ("I live in ...") keeps the
+        # margin rule (the v8 tiny's verifier rejects first-person facts)
+        self.ver_speakers = (cal.get("verifier") or {}).get("speakers") or _os.environ.get("KNIV_VER_SPEAKERS", "verifier")
         self.rd_names = rd
         # Plan r4 review step 2: drop a leading article ("the", "a", "an";
         # capitalised only at a sentence start) from every entity mention.
@@ -442,7 +445,8 @@ class Extractor:
         for (h, t), row in zip(zip(b["pair_h"].tolist(), b["pair_t"].tolist()), lg):
             m = row[1:] - row[0] + off
             order = np.argsort(-m)
-            if ver:     # trained relations: the pair's best candidates near the bar go to the verifier
+            spk = self.ver_speakers == "margin" and (nodes[h].get("speaker") or nodes[t].get("speaker"))
+            if ver and not spk:     # trained relations: the pair's best candidates near the bar go to the verifier
                 veto_rd = frozen and self.ver_veto_frozen
                 decide = lambda k: (relations[k]["name"] in self.ver_trained
                                     and not (veto_rd and relations[k]["name"] in self.rd_names))

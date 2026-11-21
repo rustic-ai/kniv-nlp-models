@@ -432,6 +432,8 @@ class Kniv:
         self.ver_floor = float(vc.get("floor", 3.0))
         self.ver_veto = float(vc.get("veto", 0.05))
         self.open_threshold = float(vc.get("open_threshold", 0.2))
+        # "margin": candidates with a speaker argument keep the margin rule
+        self.ver_speakers = vc.get("speakers", "verifier")
         self.verifier = None
         if verifier and (self.path / "onnx" / "verifier_meta.json").exists():
             from .verifier import Verifier
@@ -728,7 +730,8 @@ class Kniv:
         for pi, ((h, t), row) in enumerate(zip(pairs, logits)):
             m = row[1:] - (row[0] + self.zs_offset) + off
             order = np.argsort(-m, kind="stable")
-            if ver is not None:
+            spk = self.ver_speakers == "margin" and (nodes[h].get("speaker") or nodes[t].get("speaker"))
+            if ver is not None and not spk:
                 for k in [k for k in order if decide[k]][:top]:
                     if m[k] > -self.ver_floor:
                         vc.append((pi, int(k), float(m[k]), False))
