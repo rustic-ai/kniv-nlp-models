@@ -1196,6 +1196,16 @@ POST_JOBS = {
     # 1x 0.910 / 0.858 / 0.918 and 2x 0.915 / 0.863 / 0.920), V3f's length
     "ver3g": "python -m v6.train.verifier3 train --run {ev} --out-run {ev}-ver3g  --data verifier_v3full.json --lists-run {ev}-ver3 --teach-run ettin-17m-s-v8f3t-ver3kd --teacher-soft ultrabert-380m-v8p3-d123-ver3f,deberta-v3-large-v8p3-d123-ver3f --kd 0.8 --soft-weight 1.0 --held-conv 300"
              " --lr 2e-4 --head-lr 8e-4 --candidates 760000 --upload",
+    # T2 for DeBERTa: both teachers' V3f score DeBERTa's own lists, then its V3f retrains on their mean at
+    # UltraBERT's swept 4x rates (no sweep of its own: the GPU budget), batch 16 as its V3f
+    "ver3gd": "python -m v6.train.verifier3 teach --run ultrabert-380m-v8p3-d123 --teacher-ver ultrabert-380m-v8p3-d123-ver3f"
+              " --data verifier_v3full.json --lists-from {ev} --lists-run {ev}-ver3f --batch 16 --out-run {ev}-ver3g --upload &&"
+              " python -m v6.train.verifier3 teach --run {ev} --teacher-ver {ev}-ver3f"
+              " --data verifier_v3full.json --lists-from {ev} --lists-run {ev}-ver3f --batch 16 --out-run {ev}-ver3g --upload &&"
+              " python -m v6.train.verifier3 train --run {ev} --out-run {ev}-ver3g --data verifier_v3full.json"
+              " --lists-run {ev}-ver3f --teach-run {ev}-ver3g"
+              " --teacher-soft ultrabert-380m-v8p3-d123-ver3f,{ev}-ver3f --kd 0.8 --soft-weight 1.0 --held-conv 300"
+              " --lr 2e-4 --head-lr 8e-4 --candidates 760000 --batch 16 --upload",
     "ver3own": "python -m v6.train.verifier3 prep --run {ev} --route-ver {ev}-ver3ff1 --data verifier_v3full.json"
                " --out-run {ev}-ver3own --upload &&"
                " python -m v6.train.verifier3 teach --run ultrabert-380m-v8p3-d123 --teacher-ver ultrabert-380m-v8p3-d123-ver3f"
