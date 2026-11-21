@@ -149,7 +149,7 @@ class Extractor:
         # A run's calibration.json may set "ver_veto"; 0 turns the veto off
         # (the margin alone decides those relations; the v8 tiny: the veto at
         # 0.02 cost it 0.5 F1 on Re-DocRED test).
-        self.ver_veto = float(cal.get("ver_veto", 0.05))
+        self.ver_veto = float(_os.environ.get("KNIV_VER_VETO") or cal.get("ver_veto", 0.05))   # env: a reading at another veto
         self.ver_veto_frozen = True     # False: the verifier decides those too (guard-rail readings)
         # "margin": a candidate with a speaker argument ("I live in ...") keeps the
         # margin rule (the v8 tiny's verifier rejects first-person facts)

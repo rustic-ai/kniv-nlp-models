@@ -94,6 +94,47 @@ def read_sample(name: str = SAMPLE, margins: dict | None = None) -> None:
             print(f"| {thr:.2f} | {k} | {P:.3f} | {tp / len(texts):.2f} | {R:.3f} | {2 * P * R / max(P + R, 1e-9):.3f} |")
 
 
+def paired(name: str, margins: dict, thr: float = 0.6, thr0: float = 0.6, n: int = 2000) -> None:
+    """The rescored verifier against the sample's own (the one it was drawn
+    from) on the same judged candidates: F1, precision and true facts per text
+    at each one's threshold, paired bootstrap over texts, on all judged texts
+    and on the held half (odd positions of the sorted ids)."""
+    d = pickle.loads((OUT / f"preds-{name}-dev-500.pkl").read_bytes())
+    base = dict(zip([it["id"] for it in d["items"]], d["margins"]["ver"]))
+    rng = np.random.default_rng(13)
+    for judge in ("astra", "deepseek", "both"):
+        L = json.loads(labels_path(f"{name}-dev-500", judge, "c3").read_text())
+        rows = []                         # per text: pool, [kept, tp] for base and other
+        for t in L["texts"]:
+            if not t["judged"]:
+                continue
+            r = [sum(f["verdict"] in POSITIVE for f in t["facts"]), 0, 0, 0, 0]
+            for f in t["facts"]:
+                if "ver" not in f["src"]:
+                    continue
+                k = (set(f["key"][0]), f["key"][1], set(f["key"][2]))
+                for j, (ms, th) in enumerate(((base.get(t["id"], {}), thr0), (margins.get(t["id"], {}), thr))):
+                    p = next((v for key, v in ms.items() if _same(k, key)), None)
+                    if p is not None and p >= th:
+                        r[1 + 2 * j] += 1; r[2 + 2 * j] += f["verdict"] in POSITIVE
+            rows.append((t["id"], r))
+        rows.sort()
+        for part, sel in (("all", rows), ("held half", rows[1::2])):
+            A = np.array([r for _, r in sel], dtype=float)
+
+            def stats(S):
+                pool, k0, t0, k1, t1 = S.sum(0)
+                f = lambda k, tp: 2 * tp / max(k + pool, 1e-9)
+                return np.array([f(k1, t1) - f(k0, t0), t1 / max(k1, 1) - t0 / max(k0, 1), (t1 - t0) / len(S),
+                                 f(k0, t0), f(k1, t1)])
+            s0 = stats(A)
+            bs = np.array([stats(A[rng.integers(0, len(A), len(A))]) for _ in range(n)])
+            lo, hi = np.percentile(bs, 2.5, 0), np.percentile(bs, 97.5, 0)
+            print(f"{judge}, {part} ({len(A)} texts): F1 {s0[3]:.3f} -> {s0[4]:.3f}, {100 * s0[0]:+.1f} "
+                  f"[{100 * lo[0]:+.1f}, {100 * hi[0]:+.1f}]; P {100 * s0[1]:+.1f} [{100 * lo[1]:+.1f}, {100 * hi[1]:+.1f}]; "
+                  f"true facts per text {s0[2]:+.2f} [{lo[2]:+.2f}, {hi[2]:+.2f}]")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--run", default="ettin-17m-s-v8f3t")
@@ -105,6 +146,10 @@ def main() -> int:
     ap.add_argument("--rescore", action="store_true",
                     help="with --read: the sample's candidates at KNIV_VERIFIER's probabilities "
                          "(another verifier on the same extractor and texts)")
+    ap.add_argument("--paired", action="store_true",
+                    help="with --read --rescore: paired against the sample's own verifier at --thr / --thr0")
+    ap.add_argument("--thr", type=float, default=0.6)
+    ap.add_argument("--thr0", type=float, default=0.6)
     a = ap.parse_args()
     ver = os.environ.get("KNIV_VERIFIER", f"{a.run}-ver1")
     if a.read:
@@ -113,7 +158,10 @@ def main() -> int:
             P = run_preds(a.run, a.n, OUT / f"thr-{ver}-dev-500.pkl")
             margins = {i: {c["key"]: c["p"] if c["p"] is not None else 1.0 for c in cs}
                        for i, cs in zip(P["ids"], P["cands"])}
-        read_sample(sample_name(a.run), margins)
+        if a.paired and margins is not None:
+            paired(sample_name(a.run), margins, a.thr, a.thr0)
+        else:
+            read_sample(sample_name(a.run), margins)
         return 0
     P = run_preds(a.run, a.n, OUT / f"thr-{ver}-dev-500.pkl")
     if a.sample:
