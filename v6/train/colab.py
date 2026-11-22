@@ -1233,6 +1233,9 @@ POST_JOBS = {
     # the full teacher labels (probe 2026-11-17): UltraBERT three processes, DeBERTa two on half the memory each
     "tlu": "PYTHON=python bash v6/train/teacher_labels.sh {ev} 3 24 0.32",
     "tld": "PYTHON=python bash v6/train/teacher_labels.sh {ev} 2 24 0.48",
+    # teacher upgrade T5: the stored labels through each teacher's V3g (verifier passes and the plain pass only)
+    "tlru": "PYTHON=python bash v6/train/teacher_labels_rescore.sh {ev} {ev}-ver3g 3 24 0.32",
+    "tlrd": "PYTHON=python bash v6/train/teacher_labels_rescore.sh {ev} {ev}-ver3g 2 24 0.48",
     # the probe at batch 16 with at most 7,000 padded subwords per batch, then the full run only if its peak is under 34 GiB
     "ver3fd16t": "python -c \"import json,sys; d=json.load(open('data/v6-corpus/verifier_v3_lists-{ev}.json'));"
                  " n=len(d['extra']); print('lists', n, 'records'); sys.exit(0 if n > 30000 else 1)\" &&"
