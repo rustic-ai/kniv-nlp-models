@@ -176,32 +176,47 @@ def cmd_post(a) -> int:
         raise SystemExit(f"unknown post jobs {bad}; known: {', '.join(C.POST_JOBS)}")
     if not os.environ.get("HF_TOKEN"):
         raise SystemExit("HF_TOKEN is not set (the jobs upload to the runs repo)")
-    if find(a.run_name):
-        raise SystemExit(f"{label(a.run_name)} already exists; `vast stop --run-name {a.run_name}` first")
+    have = find(a.run_name)
+    if have and not a.reuse:
+        raise SystemExit(f"{label(a.run_name)} already exists; `--reuse` to queue on it, or `vast stop` first")
+    if a.reuse and not have:
+        raise SystemExit(f"no instance labelled {label(a.run_name)} to reuse")
     code, data, sha = C.build_bundles()
     ev = C.eval_bundle()
-    iid = rent(a)
-    out = f"/content/post/{a.run_name}"
+    iid = have["id"] if have else rent(a)
+    out = f"/content/post/{a.run_name}" + (f".{'+'.join(jobs)}" if a.reuse else "")
     ok = False
     try:
         box = Box(iid)
-        box.ssh("mkdir -p /content/post")
-        box.ssh("umask 077; cat > /content/.hf_token", input=os.environ["HF_TOKEN"])
-        for b in (code, data, ev):
-            t = time.time()
-            box.put(b, f"/content/{b.name}")
-            print(f"uploaded {b.name} ({b.stat().st_size >> 20} MB) in {time.time() - t:.0f}s", flush=True)
-        setup = C.SETUP.format(repo=C.VM_REPO, code=f"/content/{code.name}", data=f"/content/{data.name}",
-                               pip=C.PIP + VAST_PIP, gpu=a.gpu, hub_data="")
-        r = box.python(setup)
-        if r.returncode or '"gpu"' not in r.stdout:
-            raise SystemExit("setup failed on the VM:\n" + C.redact((r.stdout + r.stderr)[-3000:]))
-        print("vm:", r.stdout.strip().splitlines()[-1], flush=True)
-        r = box.python(EVAL_SETUP.format(pip=C.POST_PIP, ev=ev.name, repo=C.VM_REPO, sgd=C.SGD_REVISION))
-        if "eval data unpacked" not in r.stdout:
-            raise SystemExit("eval setup failed on the VM:\n" + C.redact((r.stdout + r.stderr)[-3000:]))
-        print("eval data unpacked", flush=True)
+        if a.reuse:
+            # queued behind the instance's running jobs: only the new code goes up (the jobs
+            # already running have imported theirs), and the script waits for them to end
+            box.put(code, f"/content/{code.name}")
+            r = box.python(f"import tarfile; tarfile.open('/content/{code.name}').extractall('{C.VM_REPO}', filter='data'); print('code unpacked')")
+            if "code unpacked" not in r.stdout:
+                raise SystemExit("code update failed on the VM:\n" + C.redact((r.stdout + r.stderr)[-2000:]))
+            print(f"reusing instance {iid}; code {sha} unpacked", flush=True)
+        else:
+            box.ssh("mkdir -p /content/post")
+            box.ssh("umask 077; cat > /content/.hf_token", input=os.environ["HF_TOKEN"])
+            for b in (code, data, ev):
+                t = time.time()
+                box.put(b, f"/content/{b.name}")
+                print(f"uploaded {b.name} ({b.stat().st_size >> 20} MB) in {time.time() - t:.0f}s", flush=True)
+            setup = C.SETUP.format(repo=C.VM_REPO, code=f"/content/{code.name}", data=f"/content/{data.name}",
+                                   pip=C.PIP + VAST_PIP, gpu=a.gpu, hub_data="")
+            r = box.python(setup)
+            if r.returncode or '"gpu"' not in r.stdout:
+                raise SystemExit("setup failed on the VM:\n" + C.redact((r.stdout + r.stderr)[-3000:]))
+            print("vm:", r.stdout.strip().splitlines()[-1], flush=True)
+            r = box.python(EVAL_SETUP.format(pip=C.POST_PIP, ev=ev.name, repo=C.VM_REPO, sgd=C.SGD_REVISION))
+            if "eval data unpacked" not in r.stdout:
+                raise SystemExit("eval setup failed on the VM:\n" + C.redact((r.stdout + r.stderr)[-3000:]))
+            print("eval data unpacked", flush=True)
         lines = ["set -o pipefail", 'export HF_TOKEN="$(cat /content/.hf_token)"', "ok=1"]
+        if a.reuse:
+            lines.append(f'while grep -ls \'"running"\' /content/post/*/status.json | grep -v "^{out}/" >/dev/null; '
+                         f'do sleep 60; done; echo "=== earlier jobs ended $(date +%H:%M)"')
         for j in jobs:
             cmd = C.POST_JOBS[j].format(run=a.run_name, ev=a.eval_run or f"{a.run_name}-ft", bench=a.benchmarks)
             lines.append(f'echo "=== {j} $(date +%H:%M)"; {cmd} || ok=0')
@@ -281,6 +296,8 @@ def main() -> int:
     pp.add_argument("--boot-minutes", type=float, default=15)
     pp.add_argument("--poll", type=float, default=2.0, help="minutes between status checks")
     pp.add_argument("--keep", action="store_true", help="leave the instance running")
+    pp.add_argument("--reuse", action="store_true",
+                    help="queue the jobs on the run's existing instance, after the jobs running there")
     sub.add_parser("ours")
     s = sub.add_parser("stop")
     s.add_argument("--run-name", required=True)

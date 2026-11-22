@@ -1222,6 +1222,12 @@ POST_JOBS = {
                   " --data verifier_v3full.json --lists-from {ev} --lists-run {ev}-ver3own --batch 16 --out-run {ev}-ver3owng --upload &&"
                   " python -m v6.train.verifier3 teach --run deberta-v3-large-v8p3-d123 --teacher-ver deberta-v3-large-v8p3-d123-ver3g"
                   " --data verifier_v3full.json --lists-from {ev} --lists-run {ev}-ver3own --batch 16 --out-run {ev}-ver3owng --upload",
+    # T5: the tiny's own-candidate verifier retrained as -ver3own, on the teachers' V3g soft targets
+    # (ver3teachg's files) in place of V3f's
+    "ver3owng": "python -m v6.train.verifier3 train --run {ev} --out-run {ev}-ver3owng --data verifier_v3full.json"
+                " --lists-from {ev} --lists-run {ev}-ver3own --teach-run {ev}-ver3owng --warm rel --lr 2e-4 --head-lr 8e-4"
+                " --teacher-soft ultrabert-380m-v8p3-d123-ver3g,deberta-v3-large-v8p3-d123-ver3g --kd 0.8 --soft-weight 1.0"
+                " --candidates 2000000 --full --enc-lr 1e-4 --upload",
     # the tiny's own-candidate verifier again, conversations 3x and negation weighted 4 (M3: first-person
     # turns and negated facts), read on a held conversation slice too; lists and teacher files from -ver3own
     "ver3conv": "python -m v6.train.verifier3 train --run {ev} --out-run {ev}-ver3conv --data verifier_v3full.json"
