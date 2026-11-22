@@ -36,7 +36,7 @@ IMAGE = "pytorch/pytorch:2.8.0-cuda12.8-cudnn9-runtime"
 # memory for the teacher passes (Colab's high-memory A100 has 83 GB), and a
 # fast link for the half-gigabyte corpus bundle.
 QUERY = ("num_gpus=1 reliability>=0.99 cpu_ram>=64 disk_space>={disk} inet_down>=500 "
-         "inet_up>=200 cuda_vers>=12.8 rentable=true verified=true direct_port_count>=1 geolocation notin [CN]")
+         "inet_up>=200 cuda_vers>=12.8 rentable=true verified=true direct_port_count>=1")
 GPUS = {"A100": "gpu_name in [A100_SXM4,A100_PCIE]", "H100": "gpu_name in [H100_SXM,H100_PCIE,H100_NVL]",
         "L40S": "gpu_name=L40S"}
 
@@ -63,7 +63,7 @@ def find(run: str) -> dict | None:
 
 
 def destroy(iid: int) -> None:
-    vast("destroy", "instance", str(iid), check=False)
+    vast("destroy", "instance", str(iid), "-y", check=False)
     for _ in range(12):
         if not any(i["id"] == iid for i in ours()):
             print(f"instance {iid} destroyed", flush=True)
@@ -116,6 +116,8 @@ class Box:
 def rent(a) -> int:
     """The cheapest acceptable offer; the next one if it does not come up."""
     q = f"{GPUS[a.gpu]} {QUERY.format(disk=a.disk)} dph_total<={a.max_dph}"
+    if a.country:
+        q += f" geolocation in [{a.country}]"
     offers = vast_json("search", "offers", q, "-o", "dph_total")
     if not offers:
         raise SystemExit(f"no {a.gpu} offers under ${a.max_dph}/h matching: {q}")
@@ -272,6 +274,7 @@ def main() -> int:
     pp.add_argument("--gpu", default="A100", choices=sorted(GPUS))
     pp.add_argument("--max-dph", type=float, default=1.2, help="most dollars per hour to pay")
     pp.add_argument("--disk", type=int, default=100, help="GB")
+    pp.add_argument("--country", default="US", help="host countries, comma-separated codes; empty for any")
     pp.add_argument("--boot-minutes", type=float, default=15)
     pp.add_argument("--poll", type=float, default=2.0, help="minutes between status checks")
     pp.add_argument("--keep", action="store_true", help="leave the instance running")
