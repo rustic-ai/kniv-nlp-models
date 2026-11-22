@@ -94,13 +94,14 @@ def read_sample(name: str = SAMPLE, margins: dict | None = None) -> None:
             print(f"| {thr:.2f} | {k} | {P:.3f} | {tp / len(texts):.2f} | {R:.3f} | {2 * P * R / max(P + R, 1e-9):.3f} |")
 
 
-def paired(name: str, margins: dict, thr: float = 0.6, thr0: float = 0.6, n: int = 2000) -> None:
+def paired(name: str, margins: dict, thr: float = 0.6, thr0: float = 0.6, n: int = 2000,
+           base_margins: dict | None = None) -> None:
     """The rescored verifier against the sample's own (the one it was drawn
     from) on the same judged candidates: F1, precision and true facts per text
     at each one's threshold, paired bootstrap over texts, on all judged texts
     and on the held half (odd positions of the sorted ids)."""
     d = pickle.loads((OUT / f"preds-{name}-dev-500.pkl").read_bytes())
-    base = dict(zip([it["id"] for it in d["items"]], d["margins"]["ver"]))
+    base = base_margins or dict(zip([it["id"] for it in d["items"]], d["margins"]["ver"]))
     rng = np.random.default_rng(13)
     for judge in ("astra", "deepseek", "both"):
         L = json.loads(labels_path(f"{name}-dev-500", judge, "c3").read_text())
@@ -148,6 +149,8 @@ def main() -> int:
                          "(another verifier on the same extractor and texts)")
     ap.add_argument("--paired", action="store_true",
                     help="with --read --rescore: paired against the sample's own verifier at --thr / --thr0")
+    ap.add_argument("--base-ver", help="with --paired: pair against this verifier's rescore "
+                    "(its thr-<verifier>-dev-500.pkl, written by a --read --rescore under it) in place of the sample's own")
     ap.add_argument("--thr", type=float, default=0.6)
     ap.add_argument("--thr0", type=float, default=0.6)
     a = ap.parse_args()
@@ -159,7 +162,12 @@ def main() -> int:
             margins = {i: {c["key"]: c["p"] if c["p"] is not None else 1.0 for c in cs}
                        for i, cs in zip(P["ids"], P["cands"])}
         if a.paired and margins is not None:
-            paired(sample_name(a.run), margins, a.thr, a.thr0)
+            base = None
+            if a.base_ver:
+                P0 = pickle.loads((OUT / f"thr-{a.base_ver}-dev-500.pkl").read_bytes())
+                base = {i: {c["key"]: c["p"] if c["p"] is not None else 1.0 for c in cs}
+                        for i, cs in zip(P0["ids"], P0["cands"])}
+            paired(sample_name(a.run), margins, a.thr, a.thr0, base_margins=base)
         else:
             read_sample(sample_name(a.run), margins)
         return 0
