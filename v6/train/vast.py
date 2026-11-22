@@ -37,6 +37,9 @@ IMAGE = "pytorch/pytorch:2.8.0-cuda12.8-cudnn9-runtime"
 # fast link for the half-gigabyte corpus bundle.
 QUERY = ("num_gpus=1 reliability>=0.99 cpu_ram>=64 disk_space>={disk} inet_down>=500 "
          "inet_up>=200 cuda_vers>=12.8 rentable=true verified=true direct_port_count>=1")
+# Colab preinstalls these and the code relies on some of them (DeBERTa's tokenizer
+# conversion needs protobuf); the PyTorch image has none of them.
+VAST_PIP = ["protobuf", "pyyaml", "datasets", "accelerate", "scipy", "scikit-learn", "pandas"]
 GPUS = {"A100": "gpu_name in [A100_SXM4,A100_PCIE]", "H100": "gpu_name in [H100_SXM,H100_PCIE,H100_NVL]",
         "L40S": "gpu_name=L40S"}
 
@@ -189,7 +192,7 @@ def cmd_post(a) -> int:
             box.put(b, f"/content/{b.name}")
             print(f"uploaded {b.name} ({b.stat().st_size >> 20} MB) in {time.time() - t:.0f}s", flush=True)
         setup = C.SETUP.format(repo=C.VM_REPO, code=f"/content/{code.name}", data=f"/content/{data.name}",
-                               pip=C.PIP, gpu=a.gpu, hub_data="")
+                               pip=C.PIP + VAST_PIP, gpu=a.gpu, hub_data="")
         r = box.python(setup)
         if r.returncode or '"gpu"' not in r.stdout:
             raise SystemExit("setup failed on the VM:\n" + C.redact((r.stdout + r.stderr)[-3000:]))
