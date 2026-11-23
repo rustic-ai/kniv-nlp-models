@@ -288,7 +288,7 @@ def label_rel(r: dict) -> dict:
 
 
 class PtModel:
-    """A training run through the PyTorch extractor, CPU."""
+    """A training run through the PyTorch extractor (CPU; KNIV_M2_DEVICE=cuda on a VM)."""
 
     def __init__(self, run: str):
         from ..infer import Extractor
@@ -325,8 +325,8 @@ class PtModel:
                      return_tensors="pt")
         b = {k: v.to(ex.device) for k, v in b.items() if hasattr(v, "to")}
         with torch.no_grad():
-            b["rel_label_emb"] = ex.model.label_embeddings(enc["input_ids"], enc["attention_mask"])
-            b["rel_label_cols"] = torch.tensor([UNSEEN_ID + i for i in range(len(schema))])
+            b["rel_label_emb"] = ex.model.label_embeddings(enc["input_ids"].to(ex.device), enc["attention_mask"].to(ex.device))
+            b["rel_label_cols"] = torch.tensor([UNSEEN_ID + i for i in range(len(schema))], device=ex.device)
             o = ex.model(b, relation_only=True)
         lg = o["relation"].float().cpu().numpy()
         for h, t, row in zip(b["pair_h"].tolist(), b["pair_t"].tolist(), lg):
