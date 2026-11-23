@@ -23,10 +23,12 @@ def _key(nodes, f):
     return (nodes[f["head"]]["text"], f["relation"], nodes[f["tail"]]["text"])
 
 
-def items(n: int) -> list[dict]:
+def items(n: int, conll04: int = 0) -> list[dict]:
     from ..eval import m3_negation as m3
     from ..eval.m1_precision import load_set
     out = [dict(it, set="M1") for it in load_set("short", n)]
+    if conll04:         # four of CoNLL04's five relations are never-trained ones: the route's check
+        out += [dict(it, set="C4") for it in load_set("conll04", conll04)]
     for it in m3.load_hand():
         out.append({"id": it["id"], "set": "M3", "tokens": it["tokens"].split() if isinstance(it["tokens"], str) else it["tokens"],
                     "sentence_spans": it["sentence_spans"], "speakers": it.get("sentence_speakers"),
@@ -43,6 +45,8 @@ def main() -> int:
     ap.add_argument("--int8", action="store_true", help="the release's quantized graphs (q8e, else INT8)")
     ap.add_argument("--variant", help="a graph fallback chain instead, e.g. int8,fp16 (reports agreement)")
     ap.add_argument("--open", action="store_true", help="also the schema-free facts (linguistic layer)")
+    ap.add_argument("--conll04", type=int, default=0, help="also the first N CoNLL04 test texts (run with "
+                    "KNIV_UNSEEN_FROM=<route run> so the PyTorch side routes as the release does)")
     a = ap.parse_args()
     from kniv_v7.runtime import Kniv
     from kniv_v7.open_facts import decode
@@ -55,7 +59,7 @@ def main() -> int:
     assert kn.verifier is not None, "release has no verifier"
     assert abs(ex.ver_veto - kn.ver_veto) < 1e-9, (ex.ver_veto, kn.ver_veto)
     assert ex.ver_speakers == kn.ver_speakers, (ex.ver_speakers, kn.ver_speakers)
-    its = items(a.n)
+    its = items(a.n, a.conll04)
     tot = {"texts": 0, "ents_equal": 0, "facts_equal": 0, "facts_pt": 0, "facts_rt": 0, "shared": 0,
            "read_pt": 0, "read_rt": 0, "p_maxdiff": 0.0, "open_pt": 0, "open_rt": 0, "open_shared": 0}
     by_set: dict = {}

@@ -47,6 +47,52 @@ def merged_encoder(model: V6Model, adapter) -> nn.Module:
     return enc.eval()
 
 
+class LoraLinear(nn.Module):
+    """``base`` (the plain encoder's own linear, unchanged) plus the adapter's
+    low-rank update applied on the side, ``x W^T + b + scale * (x A^T) B^T``:
+    the route graphs keep the base weights byte-identical to the plain graph's,
+    so the release stores them once (``share_weights``)."""
+
+    def __init__(self, base: nn.Linear, A: torch.Tensor, B: torch.Tensor, scale: float):
+        super().__init__()
+        self.base = base
+        self.A = nn.Parameter(A.detach().clone().to(base.weight.dtype), requires_grad=False)
+        self.B = nn.Parameter(B.detach().clone().to(base.weight.dtype), requires_grad=False)
+        self.scale = float(scale)
+
+    @property
+    def weight(self):
+        return self.base.weight
+
+    @property
+    def bias(self):
+        return self.base.bias
+
+    @property
+    def in_features(self):
+        return self.base.in_features
+
+    @property
+    def out_features(self):
+        return self.base.out_features
+
+    def forward(self, x):
+        return self.base(x) + self.scale * F.linear(F.linear(x, self.A), self.B)
+
+
+def lora_encoder(model: V6Model, adapter) -> nn.Module:
+    """A copy of the plain encoder with ``adapter``'s LoRA applied beside each
+    linear (``LoraLinear``), not folded in: what ``merged_encoder`` computes,
+    with the base weights left as they are."""
+    enc = _plain_encoder(model)
+    for key in adapter.A:
+        path = key.replace("__", ".")
+        parent, _, leaf = path.rpartition(".")
+        mod = enc.get_submodule(parent) if parent else enc
+        setattr(mod, leaf, LoraLinear(getattr(mod, leaf), adapter.A[key], adapter.B[key], adapter.scale))
+    return enc.eval()
+
+
 def _plain_encoder(model: V6Model) -> nn.Module:
     enc = copy.deepcopy(model.encoder)
     for m in enc.modules():
@@ -305,9 +351,9 @@ class Label(nn.Module):
     """``label_ids, label_mask [K,L]`` -> ``label_emb [K,label_dim]``: the
     label texts through the encoder with the label adapter merged."""
 
-    def __init__(self, model: V6Model):
+    def __init__(self, model: V6Model, unmerged: bool = False):
         super().__init__()
-        self.enc = merged_encoder(model, model.label_lora)
+        self.enc = (lora_encoder if unmerged else merged_encoder)(model, model.label_lora)
         self.label_enc = model.label_enc
 
     def forward(self, label_ids, label_mask):
@@ -321,9 +367,9 @@ class TypeLabel(nn.Module):
     label texts through different adapters (the v8 tiny: the v7.1 tiny's
     type path grafted beside its own relation path)."""
 
-    def __init__(self, model: V6Model):
+    def __init__(self, model: V6Model, unmerged: bool = False):
         super().__init__()
-        self.enc = merged_encoder(model, model.type_label_lora)
+        self.enc = (lora_encoder if unmerged else merged_encoder)(model, model.type_label_lora)
         self.label_enc = model.type_label_enc
 
     def forward(self, label_ids, label_mask):
@@ -406,9 +452,9 @@ class Marker(nn.Module):
     ``labels [K,d]`` (after the label-to-document attention) and ``ent
     [E,H]``: the fact attribute head's inputs."""
 
-    def __init__(self, model: V6Model):
+    def __init__(self, model: V6Model, unmerged: bool = False):
         super().__init__()
-        self.enc = merged_encoder(model, model.rel_lora)
+        self.enc = (lora_encoder if unmerged else merged_encoder)(model, model.rel_lora)
         self.r = model.relation
 
     def forward(self, rm_input_ids, rm_attention_mask, men_pos, men_ent, ent_ids, pair_h, pair_t,

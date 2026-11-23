@@ -30,7 +30,7 @@ import argparse
 import json
 from pathlib import Path
 
-GRAPHS = ("plain", "marker", "verifier")
+GRAPHS = ("plain", "marker", "verifier", "route_marker")
 VARIANTS = ("q4r", "q4h", "q4k", "q8b", "q8e", "q8e4")
 
 
@@ -40,7 +40,7 @@ def build(a) -> int:
     d = a.release / "onnx"
     out = {}
     for v in a.variants.split(","):
-        for g in GRAPHS:
+        for g in (a.graphs.split(",") if getattr(a, "graphs", "") else GRAPHS):
             src = d / f"{g}.onnx"
             if not src.exists():
                 continue
@@ -133,6 +133,7 @@ def main() -> int:
     ap.add_argument("--release", type=Path, required=True)
     ap.add_argument("--variants", default=",".join(VARIANTS))
     ap.add_argument("--embeddings", action="store_true", help="build: embedding tables too (GatherBlockQuantized)")
+    ap.add_argument("--graphs", default="", help="build: comma-separated graphs (default: every graph there)")
     ap.add_argument("--run")
     ap.add_argument("--ver")
     ap.add_argument("--n", type=int, default=120)

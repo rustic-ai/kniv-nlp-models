@@ -442,6 +442,13 @@ class Kniv:
         self.open_threshold = float(vc.get("open_threshold", 0.2))
         # "margin": candidates with a speaker argument keep the margin rule
         self.ver_speakers = vc.get("speakers", "verifier")
+        # v8: the route for never-trained relations, where the release has one:
+        # relations the verifier does not decide and that have no offset of their
+        # own go to another run's relation step (its label, marker and attribute
+        # graphs, sharing the encoder body) at that run's bar, which moves with
+        # this one's (calibration.json's "route").
+        self.route = self.cal.get("route") if "route_marker" in self.meta["graphs"] else None
+        self._unseen0 = self.unseen_offset
         self.verifier = None
         if verifier and (self.path / "onnx" / "verifier_meta.json").exists():
             from .verifier import Verifier
@@ -723,14 +730,23 @@ class Kniv:
         pos = [x for k in range(len(spans)) for x in men_pos[k]]
         E = len(spans)
         pairs = [(h, t) for h in range(E) for t in range(E) if h != t]
+        routed = []
+        if self.route is not None and self.verifier is not None:
+            routed = [r for r in relations if r["name"] not in self.verifier.trained and r["name"] not in self.rel_offsets]
+            if routed:
+                names_r = {r["name"] for r in routed}
+                relations = [r for r in relations if r["name"] not in names_r]
+        marker_in = dict(rm_input_ids=np.asarray([ids], dtype=np.int64),
+                         rm_attention_mask=np.ones((1, len(ids)), dtype=np.int64),
+                         men_pos=np.asarray(pos, dtype=np.int64), men_ent=np.asarray(men_ent, dtype=np.int64),
+                         ent_ids=np.arange(E, dtype=np.int64),
+                         pair_h=np.asarray([h for h, _ in pairs], dtype=np.int64),
+                         pair_t=np.asarray([t for _, t in pairs], dtype=np.int64))
+        route_facts = self._route(marker_in, pairs, routed, top) if routed else []
+        if not relations:
+            return nodes, route_facts
         temb = self.label_emb([label_text(r) for r in relations])
-        logits, pair, labels, entv = self.run(
-            "marker", rm_input_ids=np.asarray([ids], dtype=np.int64),
-            rm_attention_mask=np.ones((1, len(ids)), dtype=np.int64),
-            men_pos=np.asarray(pos, dtype=np.int64), men_ent=np.asarray(men_ent, dtype=np.int64),
-            ent_ids=np.arange(E, dtype=np.int64),
-            pair_h=np.asarray([h for h, _ in pairs], dtype=np.int64),
-            pair_t=np.asarray([t for _, t in pairs], dtype=np.int64), label_emb=temb)
+        logits, pair, labels, entv = self.run("marker", **marker_in, label_emb=temb)
         off = np.array([self.rel_offsets.get(r["name"], -self.unseen_offset) for r in relations])
         facts, keep = [], []
         ver = self.verifier
@@ -792,7 +808,34 @@ class Kniv:
             for j, v in verdicts.items():         # a verified fact: polarity and modality from its verdict
                 facts[j]["polarity"], facts[j]["modality"] = verdict_attributes(v)
                 facts[j]["verdict"] = VERDICTS[int(np.argmax(v))]
-        return nodes, facts
+        return nodes, facts + route_facts
+
+    def _route(self, marker_in: dict, pairs, relations, top) -> list[dict]:
+        """The routed relations' facts: the route's label and marker graphs, its
+        bar (``unseen_offset``, moved by as much as this model's is moved from
+        its calibration) and label-path offset, the margin rule, its attribute
+        graph."""
+        temb = self.label_emb([label_text(r) for r in relations], graph="route_label")
+        logits, pair, labels, entv = self.run("route_marker", **marker_in, label_emb=temb)
+        bar = float(self.route.get("unseen_offset", 0.0)) - (self._unseen0 - self.unseen_offset)
+        zs = float(self.route.get("offset", 0.0))
+        facts, keep = [], []
+        for pi, ((h, t), row) in enumerate(zip(pairs, logits)):
+            m = row[1:] - (row[0] + zs) - bar
+            for k in np.argsort(-m, kind="stable")[:top]:
+                if m[k] > 0:
+                    facts.append({"head": h, "relation": relations[k]["name"], "tail": t,
+                                  "margin": round(float(m[k]), 3)})
+                    keep.append((pi, int(k)))
+        if facts:
+            pol, mod, hold, tim = self.run(
+                "route_attr", pair=pair[[p for p, _ in keep]], labels=labels[[k for _, k in keep]], ent=entv)
+            for f, a, b, c, d in zip(facts, pol, mod, hold, tim):
+                f["polarity"] = POLARITIES[int(a.argmax())]
+                f["modality"] = MODALITIES[int(b.argmax())]
+                f["holder"] = None if c.argmax() == 0 else int(c.argmax()) - 1
+                f["time"] = None if d.argmax() == 0 else int(d.argmax()) - 1
+        return facts
 
     def verify_open(self, w: dict, facts: list[dict], threshold: float | None = None) -> list[dict]:
         """Schema-free facts through the verifier, each as ``subject |
