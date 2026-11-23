@@ -1252,17 +1252,18 @@ POST_JOBS = {
     "xlfix": "PYTHON=python bash v6/train/xlfix_vm.sh",
     # the XL release fix (2026-11-23): the stage 4 windows and the news training texts relabelled with the teachers
     # as released (their entity step reads those texts end to end): UltraBERT at span_boost 1.5 (its calibration),
-    # DeBERTa's span-head graft with v8b's route; four shard processes at a time; set teacher-labels-v8g-fix
+    # DeBERTa's span-head graft with v8b's route; two shard processes at 0.45 of the GPU each
+    # (four at 0.2 ran out of memory on the stage 4 windows); set teacher-labels-v8g-fix
     "tlfix": "export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True;"
              " for T in 'ultrabert-380m-v8p3-d123 ultrabert-380m-v8p3-d123-ver3g auto'"
              " 'deberta-v3-large-v8p3-d123t-span deberta-v3-large-v8p3-d123-ver3g deberta-v3-large-v8b'; do set -- $T;"
              " python -m v6.train.teacher_labels dump --run $1 --ver $2 --route $3 --set s4 --shard 0/8 --limit 1"
              " --name tl-warm > /content/tl-warm.log 2>&1;"
              " for k in 0 1 2 3 4 5 6 7; do python -m v6.train.teacher_labels dump --run $1 --ver $2 --route $3 --set s4"
-             " --shard $k/8 --name teacher-labels-v8g-fix --upload --mem-fraction 0.2 > /content/tl-$1-s4-$k.log 2>&1 &"
-             " if [ $k = 3 ]; then wait; fi; done; wait;"
+             " --shard $k/8 --name teacher-labels-v8g-fix --upload --skip-done --mem-fraction 0.45 > /content/tl-$1-s4-$k.log 2>&1 &"
+             " if [ $((k % 2)) = 1 ]; then wait; fi; done; wait;"
              " for k in 0 1; do python -m v6.train.teacher_labels dump --run $1 --ver $2 --route $3 --set news --shard $k/2"
-             " --name teacher-labels-v8g-fix --upload --mem-fraction 0.4 > /content/tl-$1-news-$k.log 2>&1 & done; wait;"
+             " --name teacher-labels-v8g-fix --upload --skip-done --mem-fraction 0.45 > /content/tl-$1-news-$k.log 2>&1 & done; wait;"
              " grep -hE 'uploaded|Error|Traceback' /content/tl-$1-*.log | cut -c1-200; done",
     # the probe at batch 16 with at most 7,000 padded subwords per batch, then the full run only if its peak is under 34 GiB
     "ver3fd16t": "python -c \"import json,sys; d=json.load(open('data/v6-corpus/verifier_v3_lists-{ev}.json'));"
