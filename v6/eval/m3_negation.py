@@ -919,7 +919,8 @@ def main() -> int:
     vname = os.environ.get("KNIV_VERIFIER", "")
     tag = (f"run-{a.run}{('-ver' if vname.endswith('-ver1') else '-' + vname.split('-')[-1]) if vname else ''}"
            f"{'-det' if os.environ.get('KNIV_TRIM_DET') == '1' else ''}"
-           f"{'-veto' + os.environ['KNIV_VER_VETO'] if os.environ.get('KNIV_VER_VETO') else ''}-{tag}") if a.run else tag
+           f"{'-veto' + os.environ['KNIV_VER_VETO'] if os.environ.get('KNIV_VER_VETO') else ''}"
+           f"{'-sb' + os.environ['KNIV_SPAN_BOOST'] if os.environ.get('KNIV_SPAN_BOOST') else ''}-{tag}") if a.run else tag
     (OUT / f"preds-{tag}.pkl").write_bytes(pickle.dumps(d))
     print(f"written {OUT / f'preds-{tag}.pkl'}; relation check {d['check']}")
     return 0

@@ -69,6 +69,9 @@ def load_run(run: str, repo: str, device, local: Path | None = None) -> tuple:
     from huggingface_hub import hf_hub_download
     from transformers import AutoTokenizer
     from .model import V6Model
+    import os
+    if not local and run in os.environ.get("KNIV_LOCAL_RUNS", "").split(","):
+        local = CKPT_DIR                # a run built locally (graft_entity_path), not on the hub
     if local:
         path, metric_path = local / run / "best.pt", local / run / "best.metric"
     else:

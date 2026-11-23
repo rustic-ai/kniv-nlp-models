@@ -24,7 +24,8 @@ REPO = Path(__file__).resolve().parents[2]
 # model_from_checkpoint's construction arguments
 CONSTRUCT = {"srl_mode", "phase2", "p2_context", "ent_head", "rel_adapter", "rel_markers", "rel_head",
              "label_plain", "legacy_relation", "span_head", "label_adapter", "span_match", "legacy_rank", "word_pool",
-             "attr_head", "srl_pred_hidden", "srl_ctx", "linker", "ner_lstm", "rel_xattn_layers"}
+             "attr_head", "srl_pred_hidden", "srl_ctx", "linker", "ner_lstm", "rel_xattn_layers",
+             "type_labels"}
 ENCODER_KEYS = {"name", "hf_id", "max_subwords", "attn_implementation", "trust_remote_code"}
 
 
@@ -67,7 +68,11 @@ def assemble(run: str, out: Path, onnx: bool) -> None:
     torch.save({"model": ck["model"], "vocab": ck["vocab"], "encoder": ck["encoder"],
                 "model_config": cfg}, out / "model.pt")
     (out / "config.json").write_text(json.dumps({"encoder": enc, "model_config": cfg}, indent=1))
-    cal = json.loads(Path(hf_hub_download(HF_REPO, f"{run}/calibration.json")).read_text())
+    import os
+    if run in os.environ.get("KNIV_LOCAL_RUNS", "").split(","):     # a locally built run (graft_entity_path)
+        cal = json.loads((CKPT_DIR / run / "calibration.json").read_text())
+    else:
+        cal = json.loads(Path(hf_hub_download(HF_REPO, f"{run}/calibration.json")).read_text())
     cal.pop("notes", None)
     (out / "calibration.json").write_text(json.dumps(cal, indent=1))
     (out / "label_bank.json").write_text(json.dumps(public_bank(), indent=1))
@@ -105,7 +110,11 @@ def minimal(run: str, out: Path) -> Path:
             "labels": ck["vocab"]["labels"], "pad_token_id": tok.pad_token_id,
             "sep_token_id": tok.sep_token_id}
     (out / "onnx" / "onnx_meta.json").write_text(json.dumps(meta))
-    cal = json.loads(Path(hf_hub_download(HF_REPO, f"{run}/calibration.json")).read_text())
+    import os
+    if run in os.environ.get("KNIV_LOCAL_RUNS", "").split(","):     # a locally built run (graft_entity_path)
+        cal = json.loads((CKPT_DIR / run / "calibration.json").read_text())
+    else:
+        cal = json.loads(Path(hf_hub_download(HF_REPO, f"{run}/calibration.json")).read_text())
     cal.pop("notes", None)
     (out / "calibration.json").write_text(json.dumps(cal))
     (out / "label_bank.json").write_text(json.dumps(public_bank()))

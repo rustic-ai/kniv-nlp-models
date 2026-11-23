@@ -1248,6 +1248,8 @@ POST_JOBS = {
     # teacher upgrade T5: the stored labels through each teacher's V3g (verifier passes and the plain pass only)
     "tlru": "PYTHON=python bash v6/train/teacher_labels_rescore.sh {ev} {ev}-ver3g 3 24 0.32",
     "tlrd": "PYTHON=python bash v6/train/teacher_labels_rescore.sh {ev} {ev}-ver3g 2 24 0.48",
+    # the XL fix readings: DeBERTa's graft d123t and UltraBERT at span_boost 1.5, four groups side by side
+    "xlfix": "PYTHON=python bash v6/train/xlfix_vm.sh",
     # the probe at batch 16 with at most 7,000 padded subwords per batch, then the full run only if its peak is under 34 GiB
     "ver3fd16t": "python -c \"import json,sys; d=json.load(open('data/v6-corpus/verifier_v3_lists-{ev}.json'));"
                  " n=len(d['extra']); print('lists', n, 'records'); sys.exit(0 if n > 30000 else 1)\" &&"

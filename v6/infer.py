@@ -70,6 +70,10 @@ class Extractor:
         self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else
                                               "mps" if torch.backends.mps.is_available() else "cpu"))
         self.run = run
+        import os as _os
+        if local is None and run in _os.environ.get("KNIV_LOCAL_RUNS", "").split(","):
+            from .train.gold_eval import CKPT_DIR       # a run built locally (e.g. graft_entity_path), not on the hub
+            local = CKPT_DIR
         self.model, self.tok, self.spec, self.vocab, _ = load_run(run, HF_REPO, self.device, local)
         if self.device.type == "mps":
             from .train import data as _data
@@ -89,6 +93,8 @@ class Extractor:
         # Typed entities: the entity-mention head's spans also proposed to
         # the span head, their margin raised by this (None: span head alone).
         self.span_boost = span_boost if span_boost is not None else cal.get("span_boost")
+        if span_boost is None and _os.environ.get("KNIV_SPAN_BOOST") and not _nested:
+            self.span_boost = float(_os.environ["KNIV_SPAN_BOOST"])     # a reading at another boost
         # How coreference groups mentions into entities, chosen per run on
         # Re-DocRED dev (gold_eval redocred_dev_oracle).
         self.entity_coref = cal.get("entity_coref", "all")
@@ -106,6 +112,8 @@ class Extractor:
         # Every other relation: calibrate_zs's offset (held-out teacher
         # windows), "predict when margin > unseen_offset".
         self.unseen_offset = float(cal.get("unseen_offset", 0.0))
+        if _os.environ.get("KNIV_UNSEEN_OFFSET") and not _nested:    # a reading at another never-trained bar
+            self.unseen_offset = float(_os.environ["KNIV_UNSEEN_OFFSET"])
         self.top = int(cal.get("rel_top", 4))
         self.ent_o_bias = float(cal.get("ent_o_bias", 0.0))
         self.model.coref_link_bias = float(cal.get("coref_link_bias", 0.0))

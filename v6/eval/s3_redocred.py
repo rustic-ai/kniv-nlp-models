@@ -57,7 +57,7 @@ def run_slice(a) -> None:
     ex.ver_on = True
     res["verifier"] = slim(hz.predict(ex, its, "gold"))
     OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / f"{a.verifier}-{a.offset}.pkl").write_bytes(pickle.dumps(res))
+    (OUT / f"{a.verifier}{a.tag}-{a.offset}.pkl").write_bytes(pickle.dumps(res))
     print(f"wrote {len(its)} documents", flush=True)
 
 
@@ -65,7 +65,7 @@ def combine(a) -> None:
     from .heldout_zs import bootstrap, f1
     from .heldout_zs import score_item
     R = {"margin": [], "verifier": []}
-    for p in sorted(OUT.glob(f"{a.verifier}-[0-9]*.pkl")):
+    for p in sorted(OUT.glob(f"{a.verifier}{a.tag}-[0-9]*.pkl")):
         r = pickle.loads(p.read_bytes())
         for k in R:
             R[k] += r[k]
@@ -103,6 +103,7 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=100)
     ap.add_argument("--offset", type=int, default=0)
     ap.add_argument("--device")
+    ap.add_argument("--tag", default="", help="output name suffix (another run with the same verifier, e.g. -t)")
     ap.add_argument("--combine", action="store_true")
     a = ap.parse_args()
     combine(a) if a.combine else run_slice(a)

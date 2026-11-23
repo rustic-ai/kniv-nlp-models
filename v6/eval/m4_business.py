@@ -892,6 +892,8 @@ def score(run: str, local: bool, naming: str, modes: list[str], device: str) -> 
         tag += "-det"
     if ex.unseen_ex is not None:             # KNIV_UNSEEN_FROM=RUN: never-trained relations through RUN
         tag += "-u" + ex.unseen_ex.run.split("-")[-1]
+    if os.environ.get("KNIV_SPAN_BOOST"):    # a reading at another span_boost
+        tag += "-sb" + os.environ["KNIV_SPAN_BOOST"]
     run_file = run + tag
     rels, _ = schema(naming)
     bank = {r["name"] for r in load_bank()["relations"]}
