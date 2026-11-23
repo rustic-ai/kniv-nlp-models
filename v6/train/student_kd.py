@@ -501,25 +501,37 @@ def student_features(st_dir: Path, tok, spec, vocab, bank, markers: bool = True,
 def student_features_v8(st_dir: Path, tok, spec, vocab, bank, markers: bool = True,
                         limit: int | None = None, windows: Path | None = None,
                         name: str = "student-targets", v8_name: str = V8_LABELS,
-                        sets: tuple = V8_SETS) -> list[dict]:
+                        sets: tuple = V8_SETS, fix: str | None = None, fix_sets: tuple = ("s4", "news"),
+                        fix_runs: dict | None = None) -> list[dict]:
     """``build_v8``, cached like ``student_features``: v7's targets from
     ``st_dir/<teacher>/shard-*.pkl`` or the runs repo, the v8 labels from
-    ``st_dir/<v8 teacher>/<set>-shard-*.pkl`` or ``<v8 teacher>/<v8_name>/`` there."""
+    ``st_dir/<v8 teacher>/<set>-shard-*.pkl`` or ``<v8 teacher>/<v8_name>/`` there.
+    ``fix``: the ``fix_sets`` from ``<run>/<fix>/`` instead, ``run`` the teacher's
+    entry in ``fix_runs`` (a teacher released under another run name) or the teacher."""
     from .student_targets import WINDOWS
     windows = Path(windows or WINDOWS)
-    want = {t: name for t in TEACHERS} | {t: v8_name for t in V8_TEACHERS}
-    pat = {t: ("shard-*.pkl" if t in TEACHERS else "*-shard-*.pkl") for t in want}
-    local = {t: sorted(p for p in (st_dir / t).glob(pat[t]) if not p.name.endswith(".progress.pkl"))
-             for t in want}
-    if all(local.values()):
-        digests = {t: [(p.name, _sha256(p)) for p in ps] for t, ps in local.items()}
+    fix_runs = fix_runs or {}
+    # where each labelled set comes from: (runs-repo directory, label set name)
+    src = {t: {st: ((fix_runs.get(t, t), fix) if fix and st in fix_sets else (t, v8_name)) for st in sets}
+           for t in V8_TEACHERS}
+    v7dirs = {t: (t, name) for t in TEACHERS}
+    dirs = sorted(set(v7dirs.values()) | {d for t in src for d in src[t].values()})
+    local_ok = all(sorted((st_dir / t).glob("shard-*.pkl")) for t in TEACHERS) and not fix and all(
+        sorted((st_dir / t).glob("*-shard-*.pkl")) for t in V8_TEACHERS)
+    if local_ok:
+        local7 = {t: sorted(p for p in (st_dir / t).glob("shard-*.pkl") if not p.name.endswith(".progress.pkl"))
+                  for t in TEACHERS}
+        local8 = {t: {st: sorted((st_dir / t).glob(f"{st}-shard-*.pkl")) for st in sets} for t in V8_TEACHERS}
+        digests = {t: [(p.name, _sha256(p)) for p in ps] for t, ps in local7.items()}
+        digests |= {f"{t}:{st}": [(p.name, _sha256(p)) for p in ps] for t, d in local8.items() for st, ps in d.items()}
     else:
         from huggingface_hub import HfApi
         from .gold_eval import HF_REPO
-        digests = {}
-        for t, d in want.items():
-            files = [f for f in HfApi().list_repo_tree(HF_REPO, path_in_repo=f"{t}/{d}") if f.path.endswith(".pkl")]
-            digests[t] = sorted((Path(f.path).name, f.lfs.sha256) for f in files)
+        listing = {d: sorted((Path(f.path).name, f.lfs.sha256) for f in HfApi().list_repo_tree(
+            HF_REPO, path_in_repo=f"{d[0]}/{d[1]}") if f.path.endswith(".pkl")) for d in dirs}
+        digests = {t: listing[v7dirs[t]] for t in TEACHERS}
+        digests |= {f"{t}:{st}": [x for x in listing[d] if x[0].startswith(f"{st}-shard-")]
+                    for t in V8_TEACHERS for st, d in src[t].items()}
     h = hashlib.sha256(json.dumps([spec.hf_id, spec.max_subwords, markers, limit, list(sets),
                                    vocab.to_json()["labels"], digests, WEIGHTS, V8_WEIGHTS, sorted(BUSINESS),
                                    REL_SHORT, REL_DEBERTA, FLOOR, "student-v8-1"]).encode())
@@ -531,14 +543,19 @@ def student_features_v8(st_dir: Path, tok, spec, vocab, bank, markers: bool = Tr
     if path.exists():
         with path.open("rb") as fh:
             return pickle.load(fh)
-    if not all(local.values()):
+    if local_ok:
+        v7, v8 = local7, local8
+    else:
         from huggingface_hub import snapshot_download
         from .gold_eval import HF_REPO
         hub = st_dir.parent / "hub"
-        snapshot_download(HF_REPO, allow_patterns=[f"{t}/{d}/*" for t, d in want.items()], local_dir=str(hub))
-        local = {t: sorted((hub / t / d).glob(pat[t])) for t, d in want.items()}
-    v7 = {t: local[t] for t in TEACHERS}
-    v8 = {t: {s: [p for p in local[t] if p.name.startswith(f"{s}-shard-")] for s in sets} for t in V8_TEACHERS}
+        snapshot_download(HF_REPO, allow_patterns=[f"{d[0]}/{d[1]}/*" for d in dirs], local_dir=str(hub))
+        v7 = {t: sorted((hub / t / name).glob("shard-*.pkl")) for t in TEACHERS}
+        v8 = {t: {st: sorted((hub / d[0] / d[1]).glob(f"{st}-shard-*.pkl")) for st, d in src[t].items()}
+              for t in V8_TEACHERS}
+    for t in V8_TEACHERS:
+        for st in sets:
+            assert v8[t][st], f"no {st} labels for {t} in {src[t][st]}"
     out = build_v8(windows, v7, v8, tok, spec, vocab, bank, markers=markers, limit=limit)
     FEATURES.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")

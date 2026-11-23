@@ -603,6 +603,11 @@ def main() -> int:
                          "linguistic heads; adds the stage 4 and news windows")
     ap.add_argument("--student-v8-sets", default="student,s4,news",
                     help="with --student-v8: the labelled sets to train on")
+    ap.add_argument("--student-v8-fix", metavar="NAME",
+                    help="with --student-v8: the stage 4 and news labels from this label set instead "
+                         "(teacher-labels-v8g-fix: the teachers as released)")
+    ap.add_argument("--student-v8-fix-runs", default="", metavar="TEACHER=RUN,...",
+                    help="with --student-v8-fix: a teacher's fixed labels under another run's directory")
     ap.add_argument("--rel-xattn-layers", type=int, default=2,
                     help="label-to-document attention layers in the zero-shot relation head "
                          "(added layers start as the identity)")
@@ -902,7 +907,9 @@ def main() -> int:
                                          markers=args.rel_markers, limit=args.student_limit,
                                          windows=args.student_windows, name=args.student_targets_name,
                                          v8_name=args.student_v8,
-                                         sets=tuple(x for x in args.student_v8_sets.split(",") if x))
+                                         sets=tuple(x for x in args.student_v8_sets.split(",") if x),
+                                         fix=args.student_v8_fix,
+                                         fix_runs=dict(x.split("=") for x in args.student_v8_fix_runs.split(",") if x))
         else:
             sfeats = student_features(Path(args.student_targets), tok, spec, vocab, load_bank(),
                                       markers=args.rel_markers, limit=args.student_limit,

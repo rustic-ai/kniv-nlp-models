@@ -1250,6 +1250,9 @@ POST_JOBS = {
     "tlrd": "PYTHON=python bash v6/train/teacher_labels_rescore.sh {ev} {ev}-ver3g 2 24 0.48",
     # the XL fix readings: DeBERTa's graft d123t and UltraBERT at span_boost 1.5, four groups side by side
     "xlfix": "PYTHON=python bash v6/train/xlfix_vm.sh",
+    # v8 knowledge stage for a v7.1 student (the tiny's -v8f3 recipe; v6/train/v8_student.sh), run {ev} on
+    # encoder {bench} (vast post --eval-run RUN --benchmarks ENCODER), caches pulled from the data repo
+    "v8stu": "PYTHON=python bash v6/train/v8_student.sh train {ev} {bench}",
     # the XL release fix (2026-11-23): the stage 4 windows and the news training texts relabelled with the teachers
     # as released (their entity step reads those texts end to end): UltraBERT at span_boost 1.5 (its calibration),
     # DeBERTa's span-head graft with v8b's route; two shard processes at 0.45 of the GPU each
