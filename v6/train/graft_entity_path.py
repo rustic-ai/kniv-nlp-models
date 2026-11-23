@@ -13,6 +13,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--run", required=True)
 ap.add_argument("--from", dest="src", required=True)
 ap.add_argument("--out", required=True)
+ap.add_argument("--parts", default="span,types", help="span: the span head and mix.ent_span; types: the type label path")
 ap.add_argument("--cal", help="the v8 calibration.json to start from (default: the run's checkpoint dir)")
 a = ap.parse_args()
 ld = lambda r: torch.load(CKPT_DIR / r / "best.pt", map_location="cpu", weights_only=False)
@@ -23,13 +24,15 @@ moved = [k for k in enc if not torch.equal(A[k], B[k])]
 assert enc and not moved, f"encoder differs in {len(moved)} tensors"
 assert not any(k.startswith("type_label_") for k in B)
 n = 0
+parts = set(a.parts.split(","))
 for k in A:
-    if k.startswith(("span.", "mix.ent_span.")):
+    if "span" in parts and k.startswith(("span.", "mix.ent_span.")):
         assert A[k].shape == B[k].shape, k
         B[k] = A[k].clone(); n += 1
-    if k.startswith(("label_enc.", "label_lora.")):
+    if "types" in parts and k.startswith(("label_enc.", "label_lora.")):
         B["type_" + k] = A[k].clone(); n += 1
-v8["model_config"] = dict(v8["model_config"], type_labels=True)
+if "types" in parts:
+    v8["model_config"] = dict(v8["model_config"], type_labels=True)
 out = CKPT_DIR / a.out
 out.mkdir(parents=True, exist_ok=True)
 torch.save(v8, out / "best.pt")
@@ -38,8 +41,9 @@ from pathlib import Path
 calp = Path(a.cal) if a.cal else CKPT_DIR / a.run / "calibration.json"
 cal = json.loads(calp.read_text()) if calp.exists() else {}
 c7 = json.loads((CKPT_DIR / a.src / "calibration.json").read_text())
-cal["span_offset"] = c7.get("span_offset", cal.get("span_offset"))
-cal.setdefault("notes", []).append(f"typed-entity path grafted from {a.src} (graft_entity_path.py): span head, mix.ent_span, "
-                                   f"type label path; span_offset {cal['span_offset']} from it")
+if "span" in parts:
+    cal["span_offset"] = c7.get("span_offset", cal.get("span_offset"))
+cal.setdefault("notes", []).append(f"typed-entity path grafted from {a.src} (graft_entity_path.py), parts {a.parts}; "
+                                   f"span_offset {cal.get('span_offset')}")
 (out / "calibration.json").write_text(json.dumps(cal, indent=1))
 print(f"written {out}: {n} tensors from {a.src}, encoder equal ({len(enc)} tensors)")

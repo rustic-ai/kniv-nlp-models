@@ -5,6 +5,9 @@
 #   G2 UltraBERT at span_boost 1.5: M1, CoNLL04 end to end and gold, M3, M4
 #   G3 Re-DocRED test (gold entities) for the graft and for UltraBERT at 1.5, two slices each side by side
 #   G4 M2 (relations no training source has) for DeBERTa without the route (d123) and with it (v8b's relation step)
+# Inputs outside the bundle, uploaded first: data/v6-eval/m3_negation.json, data/v6-eval/m4_business.json,
+# v6/runs/m2-unseen/set.json. M2's model code runs on the CPU (CUDA_VISIBLE_DEVICES empty); a 40 GB A100 holds
+# about six DeBERTa extractors at once.
 # Outputs: every file the groups write under v6/runs, plus their logs, as <d123t>/xlfix-outputs.tar.gz on the runs repo.
 PY=${PYTHON:-python}
 cd "$(dirname "$0")/../.."
@@ -20,8 +23,8 @@ g1() {
   echo "=== conll04 gold, d123 and the graft"
   KNIV_ZS_VERIFIER=$DV $PY -m v6.eval.heldout_zs --runs "$D+ver@0.6+v3f+det+e1d,$T+ver@0.6+v3f+det+e1d" --sets conll04 \
     --cache /content/zs-cache-g1 2>&1 | grep -v "predicted\|candidates from"
-  KNIV_VERIFIER=$DV KNIV_TRIM_DET=1 KNIV_VER_THRESHOLD=0.6 $PY -m v6.eval.m3_negation predict --run $T --set hand
-  KNIV_VERIFIER=$DV KNIV_VER_THRESHOLD=0.6 $PY -m v6.eval.m4_business score --run $T
+  KNIV_VERIFIER=$DV KNIV_TRIM_DET=1 KNIV_VER_THRESHOLD=0.6 $PY -m v6.eval.m3_negation predict --run $T --set hand --device cuda
+  KNIV_VERIFIER=$DV KNIV_VER_THRESHOLD=0.6 $PY -m v6.eval.m4_business score --run $T --device cuda
 }
 g2() {
   export KNIV_SPAN_BOOST=1.5
@@ -30,17 +33,17 @@ g2() {
   echo "=== conll04 gold, span_boost 2.0 and 1.5"
   KNIV_ZS_VERIFIER=$UV $PY -m v6.eval.heldout_zs --runs "$U+ver@0.6+v3f+e1u+det+sb2.0,$U+ver@0.6+v3f+e1u+det+sb1.5" --sets conll04 \
     --cache /content/zs-cache-g2 2>&1 | grep -v "predicted\|candidates from"
-  KNIV_VERIFIER=$UV KNIV_TRIM_DET=1 KNIV_VER_THRESHOLD=0.6 $PY -m v6.eval.m3_negation predict --run $U --set hand
-  KNIV_VERIFIER=$UV KNIV_VER_THRESHOLD=0.6 $PY -m v6.eval.m4_business score --run $U
+  KNIV_VERIFIER=$UV KNIV_TRIM_DET=1 KNIV_VER_THRESHOLD=0.6 $PY -m v6.eval.m3_negation predict --run $U --set hand --device cuda
+  KNIV_VERIFIER=$UV KNIV_VER_THRESHOLD=0.6 $PY -m v6.eval.m4_business score --run $U --device cuda
 }
 g3() {
-  for O in 0 250; do $PY -m v6.eval.s3_redocred --run $T --verifier $DV --tag -t --limit 250 --offset $O & done; wait
-  $PY -m v6.eval.s3_redocred --verifier $DV --tag -t --combine
-  for O in 0 250; do KNIV_SPAN_BOOST=1.5 $PY -m v6.eval.s3_redocred --run $U --verifier $UV --tag -sb15 --limit 250 --offset $O & done; wait
-  $PY -m v6.eval.s3_redocred --verifier $UV --tag -sb15 --combine
+  for O in 0 250; do $PY -m v6.eval.s3_redocred --run $T --verifier $DV --tag=-t --limit 250 --offset $O & done; wait
+  $PY -m v6.eval.s3_redocred --verifier $DV --tag=-t --combine
+  for O in 0 250; do KNIV_SPAN_BOOST=1.5 $PY -m v6.eval.s3_redocred --run $U --verifier $UV --tag=-sb15 --limit 250 --offset $O & done; wait
+  $PY -m v6.eval.s3_redocred --verifier $UV --tag=-sb15 --combine
 }
 g4() {
-  for M in pt:$D pt:$RT; do $PY -m v6.eval.m2_unseen predict --model $M --set v6/runs/m2-unseen/set.json; done
+  for M in pt:$D pt:$RT; do for k in 0 1 2 3; do CUDA_VISIBLE_DEVICES= $PY -m v6.eval.m2_unseen predict --model $M --set v6/runs/m2-unseen/set.json --slice $k/4 & done; done; wait
 }
 for g in g1 g2 g3 g4; do
   ( $g > /content/xlfix-$g.log 2>&1; echo "$g exit $?" >> /content/xlfix-$g.log ) &

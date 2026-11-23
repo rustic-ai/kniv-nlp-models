@@ -292,7 +292,8 @@ class PtModel:
 
     def __init__(self, run: str):
         from ..infer import Extractor
-        self.ex = Extractor(run, device="cpu")
+        import os
+        self.ex = Extractor(run, device=os.environ.get("KNIV_M2_DEVICE", "cpu"))     # cuda on a VM
         self.bar = self.ex.unseen_offset
 
     def margins(self, w: dict, schema: list[dict]):
