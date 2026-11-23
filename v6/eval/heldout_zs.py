@@ -268,8 +268,11 @@ def main() -> int:
             os.environ["KNIV_UNSEEN_FROM"] = "ultrabert-380m-v8e-w1half"
         if "+e1d" in run:                           # "...+e1d": the DeBERTa route, B' (encoder frozen, W1 at half weight)
             os.environ["KNIV_UNSEEN_FROM"] = "deberta-v3-large-v8b"
-        base_run, _, ver = run.replace("+det", "").replace("+e1u", "").replace("+e1d", "").replace("+v1c", "").replace("+v2", "").replace("+v3f", "").replace("+v3", "").partition("+ver@")   # "RUN+ver@T": RUN with its verifier at threshold T (plan r4 stage 3)
-        ex = Extractor(base_run, device=args.device, local=args.local, span_boost=args.span_boost)
+        import re as _re
+        sb = _re.search(r"\+sb([0-9.]+)", run)       # "...+sb1.5": span_boost for this run (overrides --span-boost)
+        boost = float(sb.group(1)) if sb else args.span_boost
+        base_run, _, ver = _re.sub(r"\+sb[0-9.]+", "", run).replace("+det", "").replace("+e1u", "").replace("+e1d", "").replace("+v1c", "").replace("+v2", "").replace("+v3f", "").replace("+v3", "").partition("+ver@")   # "RUN+ver@T": RUN with its verifier at threshold T (plan r4 stage 3)
+        ex = Extractor(base_run, device=args.device, local=args.local, span_boost=boost)
         ex.trim_det = "+det" in run                 # "...+det": leading articles trimmed from mentions
         deployed[run] = dep = ex.unseen_offset
         ex.rel_offsets = {k: v + SHIFT for k, v in ex.rel_offsets.items()}
