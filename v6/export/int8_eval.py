@@ -58,7 +58,8 @@ def redocred(k, items, rels):
 def crossner(k, items, types):
     from kniv_v7.runtime import align, decode_spans, span_candidates, type_text
     tp = npred = ngold = 0
-    temb = k.label_emb([type_text({"name": t, "description": ""}) for t in types])
+    temb = k.label_emb([type_text({"name": t, "description": ""}) for t in types],
+                       graph=getattr(k, "type_graph", "label"))     # the entity-type label path, as the runtime types
     for it in items:
         toks = it["tokens"]
         ids, first, W = align(toks, k.tok, k.meta["max_subwords"])
