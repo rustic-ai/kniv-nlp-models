@@ -1290,6 +1290,14 @@ POST_JOBS = {
                " predict --run {ev} --short 500 --configs ver --tag=-gatepro && python -c \"import os; from huggingface_hub import HfApi;"
                " HfApi(token=os.environ['HF_TOKEN']).upload_file(path_or_fileobj='v6/runs/m1-precision/preds-{ev}-gatepro.pkl',"
                " path_in_repo='{ev}/preds-gatepro.pkl', repo_id='dragonscale-ai/kniv-v6-runs'); print('uploaded gatepro')\"",
+    # M1 for run {ev} under the settings in {bench} (environment assignments, e.g. KNIV_VER_FLOOR=1.5), the v8
+    # release's settings otherwise (article trim, its -ver3owng verifier down to p 0.05); predictions as
+    # {ev}/preds-{run}.pkl on the runs repo
+    "m1var": "export {bench}; KNIV_TRIM_DET=1 KNIV_VERIFIER=${{KNIV_VERIFIER:-{ev}-ver3owng}} KNIV_VER_THRESHOLD=0.05 python -m"
+             " v6.eval.m1_precision predict --run {ev} --short 500 --configs ver --tag=-{run} && python -c \"import os;"
+             " from huggingface_hub import HfApi; HfApi(token=os.environ['HF_TOKEN']).upload_file(path_or_fileobj="
+             "'v6/runs/m1-precision/preds-{ev}-{run}.pkl', path_in_repo='{ev}/preds-{run}.pkl', repo_id='dragonscale-ai/kniv-v6-runs');"
+             " print('uploaded {run}')\"",
     "gatethr": "PYTHON=python GATE_ONLY=thr bash v6/train/gate_vm.sh {ev} {ev}-ver3owng {bench}",
     # the XL release fix (2026-11-23): the stage 4 windows and the news training texts relabelled with the teachers
     # as released (their entity step reads those texts end to end): UltraBERT at span_boost 1.5 (its calibration),

@@ -168,7 +168,9 @@ class Extractor:
         import os as _os
         self.trim_det = _os.environ.get("KNIV_TRIM_DET") == "1"
         # pro-form-only entities dropped, as the runtime's calibration drop_proforms (KNIV_DROP_PROFORMS=1 or cal)
-        self.drop_proforms = _os.environ.get("KNIV_DROP_PROFORMS") == "1" or bool(cal.get("drop_proforms", False))
+        # True / "all": every pro-form; "spatial": only "there" and "here"
+        _dp = _os.environ.get("KNIV_DROP_PROFORMS") or cal.get("drop_proforms", False)
+        self.drop_proforms = {"1": True, "0": False}.get(_dp, _dp) if isinstance(_dp, str) else _dp
         # Review step 4: relations the verifier does not decide and that have
         # no offset of their own (never-trained ones) go to another run's
         # relation step on the same entities (KNIV_UNSEEN_FROM=RUN; the two
@@ -206,6 +208,9 @@ class Extractor:
         self.verifier = m
         self.ver_bank = {r["name"]: r for r in load_bank()["relations"]}
         self.ver_threshold, self.ver_floor = float(threshold), float(floor)
+        import os as _os
+        if _os.environ.get("KNIV_VER_FLOOR"):      # a reading at another candidate floor (the runtime's verifier.floor)
+            self.ver_floor = float(_os.environ["KNIV_VER_FLOOR"])
         self.ver_trained = set(trained) if trained is not None else trained_relations(ck.get("data", "verifier_v1.json"))
 
     @torch.no_grad()
@@ -371,7 +376,7 @@ class Extractor:
                          "mentions": ms})
         if self.drop_proforms:
             from kniv_v7.runtime import drop_proforms
-            ents = drop_proforms(tokens, ents)
+            ents = drop_proforms(tokens, ents, self.drop_proforms)
         return ents
 
     def _proposals(self, tokens, sp, o) -> list[set]:
