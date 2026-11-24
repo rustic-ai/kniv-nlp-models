@@ -392,6 +392,28 @@ def decode_spans(logits: np.ndarray, spans, offset: float = 0.0, proposals: set 
     return sorted(out)
 
 
+ARTICLES = {"the", "a", "an"}
+
+
+def trim_articles(tokens, sp, nodes):
+    """The returned mentions without a leading article, on mentions of two words or more: always when lower
+    case, at a sentence start when capitalised. Speakers and nodes without spans are left as they are."""
+    starts = {int(s) for s, _ in sp}
+
+    def cut(a, b):
+        t = tokens[a]
+        return (a + 1, b) if b - a > 1 and (t in ARTICLES or (a in starts and t.lower() in ARTICLES)) else (a, b)
+    out = []
+    for n in nodes:
+        if n.get("speaker") or not n.get("spans"):
+            out.append(n)
+            continue
+        ms = [cut(int(a), int(b)) for a, b in n["spans"]]
+        out.append({**n, "text": " ".join(tokens[ms[0][0]:ms[0][1]]),
+                    "mentions": [" ".join(tokens[a:b]) for a, b in ms], "spans": [list(m) for m in ms]})
+    return out
+
+
 # ── the pipeline ─────────────────────────────────────────────────────
 class Kniv:
     """A released kniv v7 model directory (``onnx/``, ``tokenizer.json``,
@@ -448,6 +470,10 @@ class Kniv:
         # graphs, sharing the encoder body) at that run's bar, which moves with
         # this one's (calibration.json's "route").
         self.route = self.cal.get("route") if "route_marker" in self.meta["graphs"] else None
+        # v8: a leading article dropped from the reported mentions of two words or more ("the relationship" ->
+        # "relationship"; capitalised only at a sentence start, so "The Hague" mid-sentence stays). The relation
+        # and verifier passes read the entity step's spans; only what is returned changes.
+        self.trim_articles = bool(self.cal.get("trim_articles", False))
         self._unseen0 = self.unseen_offset
         self.verifier = None
         if verifier and (self.path / "onnx" / "verifier_meta.json").exists():
@@ -534,6 +560,8 @@ class Kniv:
             out["coref"] = [[list(m) for m in c] for c in coref]
         ents = self.entities(o, tokens, sp, sent, wm, W, coref, entity_types)
         out["entities"], out["facts"] = self.relations(w, tokens, sp, ents, relations, top)
+        if self.trim_articles:
+            out["entities"] = trim_articles(tokens, sp, out["entities"])
         return out
 
     def linguistic(self, o, tokens, sp, sent, wm, W) -> dict:
