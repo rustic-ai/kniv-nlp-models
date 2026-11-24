@@ -1253,6 +1253,9 @@ POST_JOBS = {
     # v8 knowledge stage for a v7.1 student (the tiny's -v8f3 recipe; v6/train/v8_student.sh), run {ev} on
     # encoder {bench} (vast post --eval-run RUN --benchmarks ENCODER), caches pulled from the data repo
     "v8stu": "PYTHON=python bash v6/train/v8_student.sh train {ev} {bench}",
+    # the same with the label encoder and adapter frozen too (they embed the relation descriptions): for a student
+    # whose v7.1 zero-shot transfer the trained label path loses (the small); caches of run {run}
+    "v8stu-lf": "PYTHON=python FREEZE=label_enc.,label_lora.,span.,mix.ent_span. MANIFEST={run} bash v6/train/v8_student.sh train {ev} {bench}",
     # the XL release fix (2026-11-23): the stage 4 windows and the news training texts relabelled with the teachers
     # as released (their entity step reads those texts end to end): UltraBERT at span_boost 1.5 (its calibration),
     # DeBERTa's span-head graft with v8b's route; two shard processes at 0.45 of the GPU each
