@@ -124,11 +124,11 @@ def rent(a) -> int:
     offers = vast_json("search", "offers", q, "-o", "dph_total")
     if not offers:
         raise SystemExit(f"no {a.gpu} offers under ${a.max_dph}/h matching: {q}")
-    for o in offers[:3]:
+    for o in offers[:8]:
         print(f"renting offer {o['id']}: {o['gpu_name']} {o['gpu_ram'] / 1024:.0f} GB, "
               f"${o['dph_total']:.3f}/h, {o.get('geolocation')}, reliability {o.get('reliability2', 0):.3f}", flush=True)
         r = vast_json("create", "instance", str(o["id"]), "--image", IMAGE, "--disk", str(a.disk),
-                      "--ssh", "--direct", "--label", label(a.run_name))
+                      "--ssh", "--direct", "--label", label(a.run_name), "--cancel-unavail")
         iid = r.get("new_contract")
         if not iid:
             print(f"create failed: {r}", flush=True)
@@ -137,6 +137,11 @@ def rent(a) -> int:
         while time.time() - t0 < a.boot_minutes * 60:
             i = next((x for x in ours() if x["id"] == iid), None)
             st = (i or {}).get("actual_status")
+            # a listed offer whose GPU is taken: the instance waits stopped, its start queued, and
+            # never comes up ("Required resources are currently unavailable"); give up on it early
+            if st != "running" and (i or {}).get("intended_status") == "stopped" and time.time() - t0 > 120:
+                print(f"instance {iid}: the host's GPU is taken (instance left stopped); next offer", flush=True)
+                break
             if st == "running":
                 try:
                     box = Box(iid)
@@ -147,7 +152,8 @@ def rent(a) -> int:
                 except (SystemExit, subprocess.TimeoutExpired):
                     pass
             time.sleep(20)
-        print(f"instance {iid} not reachable after {a.boot_minutes} min; destroying it", flush=True)
+        else:
+            print(f"instance {iid} not reachable after {a.boot_minutes} min; destroying it", flush=True)
         destroy(iid)
     raise SystemExit("no offer came up")
 
