@@ -392,6 +392,17 @@ def decode_spans(logits: np.ndarray, spans, offset: float = 0.0, proposals: set 
     return sorted(out)
 
 
+PROFORMS = {"there", "here", "it", "its", "this", "that", "these", "those", "they", "them", "their", "he", "him",
+            "his", "she", "her", "hers", "we", "us", "our", "you", "your", "i", "me", "my", "which", "who", "what"}
+
+
+def drop_proforms(tokens, ents):
+    """Entities whose every mention is a single pro-form word ("there", "it", "we") dropped: with no named
+    mention the entity carries no name (v8: on the judged M1 facts, 5-11% of the facts with such an argument
+    were true). An entity coreference links to a named mention keeps every mention."""
+    return [e for e in ents if not all(b - a == 1 and tokens[a].lower() in PROFORMS for a, b in e["mentions"])]
+
+
 ARTICLES = {"the", "a", "an"}
 
 
@@ -474,6 +485,8 @@ class Kniv:
         # "relationship"; capitalised only at a sentence start, so "The Hague" mid-sentence stays). The relation
         # and verifier passes read the entity step's spans; only what is returned changes.
         self.trim_articles = bool(self.cal.get("trim_articles", False))
+        # v8: entities made only of single pro-form words ("there", "it") dropped (drop_proforms above)
+        self.drop_proforms = bool(self.cal.get("drop_proforms", False))
         self._unseen0 = self.unseen_offset
         self.verifier = None
         if verifier and (self.path / "onnx" / "verifier_meta.json").exists():
@@ -725,7 +738,7 @@ class Kniv:
             ty = [span_type[m] for m in ms if m in span_type]
             ents.append({"type": max(set(ty), key=ty.count) if ty else v[0].get("type"),
                          "mentions": ms})
-        return ents
+        return drop_proforms(tokens, ents) if self.drop_proforms else ents
 
     def relations(self, w, tokens, sp, ents, relations, top):
         """Entities (speakers first in a conversation) and facts with their

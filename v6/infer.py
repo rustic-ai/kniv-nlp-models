@@ -167,6 +167,8 @@ class Extractor:
         # capitalised only at a sentence start) from every entity mention.
         import os as _os
         self.trim_det = _os.environ.get("KNIV_TRIM_DET") == "1"
+        # pro-form-only entities dropped, as the runtime's calibration drop_proforms (KNIV_DROP_PROFORMS=1 or cal)
+        self.drop_proforms = _os.environ.get("KNIV_DROP_PROFORMS") == "1" or bool(cal.get("drop_proforms", False))
         # Review step 4: relations the verifier does not decide and that have
         # no offset of their own (never-trained ones) go to another run's
         # relation step on the same entities (KNIV_UNSEEN_FROM=RUN; the two
@@ -367,6 +369,9 @@ class Extractor:
             ty = [span_type[m] for m in ms if m in span_type]
             ents.append({"type": max(set(ty), key=ty.count) if ty else v[0].get("type"),
                          "mentions": ms})
+        if self.drop_proforms:
+            from kniv_v7.runtime import drop_proforms
+            ents = drop_proforms(tokens, ents)
         return ents
 
     def _proposals(self, tokens, sp, o) -> list[set]:
