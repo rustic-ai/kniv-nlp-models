@@ -1276,6 +1276,7 @@ POST_JOBS = {
              " --candidates 2000000 --full --enc-lr 1e-4 --batch {bench} --upload",
     # a v8 student's release-gate predictions (v6/train/gate_vm.sh): run {ev}, its -ver3owng verifier, v7.1 run {bench}
     "gate": "PYTHON=python bash v6/train/gate_vm.sh {ev} {ev}-ver3owng {bench}",
+    "gatethr": "PYTHON=python GATE_ONLY=thr bash v6/train/gate_vm.sh {ev} {ev}-ver3owng {bench}",
     # the XL release fix (2026-11-23): the stage 4 windows and the news training texts relabelled with the teachers
     # as released (their entity step reads those texts end to end): UltraBERT at span_boost 1.5 (its calibration),
     # DeBERTa's span-head graft with v8b's route; two shard processes at 0.45 of the GPU each
