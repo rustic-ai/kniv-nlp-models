@@ -1285,6 +1285,11 @@ POST_JOBS = {
               " tar czf /content/b34.tar.gz -T /content/b34-files.txt;"
               " python -c \"import os; from huggingface_hub import HfApi; HfApi(token=os.environ['HF_TOKEN']).upload_file("
               "path_or_fileobj='/content/b34.tar.gz', path_in_repo='{ev}/base34-outputs.tar.gz', repo_id='dragonscale-ai/kniv-v6-runs'); print('uploaded base34')\"",
+    # M1 again with pro-form-only entities dropped (drop_proforms), the v8 run {ev} with its verifier: the rule's effect
+    "gatepro": "KNIV_DROP_PROFORMS=1 KNIV_TRIM_DET=1 KNIV_VERIFIER={ev}-ver3owng KNIV_VER_THRESHOLD=0.05 python -m v6.eval.m1_precision"
+               " predict --run {ev} --short 500 --configs ver --tag=-gatepro && python -c \"import os; from huggingface_hub import HfApi;"
+               " HfApi(token=os.environ['HF_TOKEN']).upload_file(path_or_fileobj='v6/runs/m1-precision/preds-{ev}-gatepro.pkl',"
+               " path_in_repo='{ev}/preds-gatepro.pkl', repo_id='dragonscale-ai/kniv-v6-runs'); print('uploaded gatepro')\"",
     "gatethr": "PYTHON=python GATE_ONLY=thr bash v6/train/gate_vm.sh {ev} {ev}-ver3owng {bench}",
     # the XL release fix (2026-11-23): the stage 4 windows and the news training texts relabelled with the teachers
     # as released (their entity step reads those texts end to end): UltraBERT at span_boost 1.5 (its calibration),
