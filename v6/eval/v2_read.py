@@ -59,14 +59,14 @@ def rel(run: str, configs: list[str], judges: list[str]) -> int:
     return 0
 
 
-def merge(ref: str, preds: str, label: str, out: str) -> int:
+def merge(ref: str, preds: str, label: str, out: str, config: str = "ver") -> int:
     from pathlib import Path
     R = pickle.loads((OUT / f"preds-{ref}.pkl").read_bytes())
     S = pickle.loads(Path(preds).read_bytes())
     ix = {it["id"]: n for n, it in enumerate(S["items"])}
     J = [ix[it["id"]] for it in R["items"]]
-    R["preds"][label] = [S["preds"]["ver"][j] for j in J]
-    R["margins"][label] = [S["margins"]["ver"][j] for j in J]
+    R["preds"][label] = [S["preds"][config][j] for j in J]
+    R["margins"][label] = [S["margins"][config][j] for j in J]
     R["run"] = out
     (OUT / f"preds-{out}.pkl").write_bytes(pickle.dumps(R))
     for judge in ("astra", "deepseek", "both"):
@@ -95,10 +95,11 @@ def main() -> int:
     ap.add_argument("--preds")
     ap.add_argument("--label", default="v2")
     ap.add_argument("--out")
+    ap.add_argument("--config", default="ver", help="merge: the config of --preds to take")
     ap.add_argument("--judges", default="astra,deepseek,both")
     a = ap.parse_args()
     if a.cmd == "merge":
-        return merge(a.ref, a.preds, a.label, a.out)
+        return merge(a.ref, a.preds, a.label, a.out, a.config)
     return rel(a.run, a.configs.split(","), a.judges.split(","))
 
 
