@@ -1070,7 +1070,7 @@ EVAL_DATA = ["benchmarks", "crossner", "fewnerd", "fewrel", "litbank", "prepared
              "prepared/kniv-deberta-cascade/srl_train.json",
              "prepared/kniv-deberta-cascade/srl_dev.json",
              "prepared/kniv-deberta-cascade/srl_test.json", "trex/property_counts.json",
-             "gum/repo/dep"]
+             "gum/repo/dep", "v6-eval/m3_negation.json", "v6-eval/m4_business.json"]
 
 POST_PIP = ["conllu>=4.5", "pandas"]     # seqeval no longer builds on Colab; v6 does not use it
 SGD_REVISION = "a8029ad8c12e13cdbfefc2f649e245fa135bc98a"
@@ -1274,6 +1274,8 @@ POST_JOBS = {
              " --lists-from {ev} --lists-run {ev}-ver3own --teach-run {ev}-ver3owng --warm rel --lr 2e-4 --head-lr 8e-4"
              " --teacher-soft ultrabert-380m-v8p3-d123-ver3g,deberta-v3-large-v8p3-d123-ver3g --kd 0.8 --soft-weight 1.0"
              " --candidates 2000000 --full --enc-lr 1e-4 --batch {bench} --upload",
+    # a v8 student's release-gate predictions (v6/train/gate_vm.sh): run {ev}, its -ver3owng verifier, v7.1 run {bench}
+    "gate": "PYTHON=python bash v6/train/gate_vm.sh {ev} {ev}-ver3owng {bench}",
     # the XL release fix (2026-11-23): the stage 4 windows and the news training texts relabelled with the teachers
     # as released (their entity step reads those texts end to end): UltraBERT at span_boost 1.5 (its calibration),
     # DeBERTa's span-head graft with v8b's route; two shard processes at 0.45 of the GPU each
