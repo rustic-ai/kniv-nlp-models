@@ -127,8 +127,13 @@ def rent(a) -> int:
     for o in offers[:8]:
         print(f"renting offer {o['id']}: {o['gpu_name']} {o['gpu_ram'] / 1024:.0f} GB, "
               f"${o['dph_total']:.3f}/h, {o.get('geolocation')}, reliability {o.get('reliability2', 0):.3f}", flush=True)
-        r = vast_json("create", "instance", str(o["id"]), "--image", IMAGE, "--disk", str(a.disk),
-                      "--ssh", "--direct", "--label", label(a.run_name), "--cancel-unavail")
+        out = vast("create", "instance", str(o["id"]), "--image", IMAGE, "--disk", str(a.disk),
+                   "--ssh", "--direct", "--label", label(a.run_name), "--cancel-unavail", "--raw", check=False)
+        try:
+            r = json.loads(out.stdout)
+        except json.JSONDecodeError:        # --cancel-unavail answers in text when the offer is gone
+            print(f"create refused: {(out.stdout or out.stderr).strip()[:160]}", flush=True)
+            continue
         iid = r.get("new_contract")
         if not iid:
             print(f"create failed: {r}", flush=True)
