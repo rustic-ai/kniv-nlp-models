@@ -1276,6 +1276,15 @@ POST_JOBS = {
              " --candidates 2000000 --full --enc-lr 1e-4 --batch {bench} --upload",
     # a v8 student's release-gate predictions (v6/train/gate_vm.sh): run {ev}, its -ver3owng verifier, v7.1 run {bench}
     "gate": "PYTHON=python bash v6/train/gate_vm.sh {ev} {ev}-ver3owng {bench}",
+    # M3 (hand set) and M4 for the three v7.1 students as they shipped (no verifier, no article trim): the baselines
+    # of the v8 students' gates; outputs as {ev}/base34-outputs.tar.gz
+    "base34": "touch /content/b34.start; for B in ettin-32m-s30-coref ettin-68m-s30-coref modernbert-base-nerkd; do"
+              " python -m v6.eval.m3_negation predict --run $B --set hand --device cuda;"
+              " python -m v6.eval.m4_business score --run $B --device cuda; done;"
+              " find v6/runs -type f -newer /content/b34.start > /content/b34-files.txt;"
+              " tar czf /content/b34.tar.gz -T /content/b34-files.txt;"
+              " python -c \"import os; from huggingface_hub import HfApi; HfApi(token=os.environ['HF_TOKEN']).upload_file("
+              "path_or_fileobj='/content/b34.tar.gz', path_in_repo='{ev}/base34-outputs.tar.gz', repo_id='dragonscale-ai/kniv-v6-runs'); print('uploaded base34')\"",
     "gatethr": "PYTHON=python GATE_ONLY=thr bash v6/train/gate_vm.sh {ev} {ev}-ver3owng {bench}",
     # the XL release fix (2026-11-23): the stage 4 windows and the news training texts relabelled with the teachers
     # as released (their entity step reads those texts end to end): UltraBERT at span_boost 1.5 (its calibration),
