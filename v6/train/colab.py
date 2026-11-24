@@ -1298,6 +1298,9 @@ POST_JOBS = {
              " from huggingface_hub import HfApi; HfApi(token=os.environ['HF_TOKEN']).upload_file(path_or_fileobj="
              "'v6/runs/m1-precision/preds-{ev}-{run}.pkl', path_in_repo='{ev}/preds-{run}.pkl', repo_id='dragonscale-ai/kniv-v6-runs');"
              " print('uploaded {run}')\"",
+    # typed entities, learned against flat type prior (the v7.1 medium and large releases' setting), paired
+    "spanflat": "python -m v6.eval.span_runs --runs ettin-68m-v8f3t,ettin-68m-v8f3tf;"
+                " python -m v6.eval.span_runs --runs modernbert-base-v8f3t,modernbert-base-v8f3tf",
     "gatethr": "PYTHON=python GATE_ONLY=thr bash v6/train/gate_vm.sh {ev} {ev}-ver3owng {bench}",
     # the XL release fix (2026-11-23): the stage 4 windows and the news training texts relabelled with the teachers
     # as released (their entity step reads those texts end to end): UltraBERT at span_boost 1.5 (its calibration),
