@@ -1256,6 +1256,24 @@ POST_JOBS = {
     # the same with the label encoder and adapter frozen too (they embed the relation descriptions): for a student
     # whose v7.1 zero-shot transfer the trained label path loses (the small); caches of run {run}
     "v8stu-lf": "PYTHON=python FREEZE=label_enc.,label_lora.,span.,mix.ent_span. MANIFEST={run} bash v6/train/v8_student.sh train {ev} {bench}",
+    # v8 student verifier, the tiny's final form in one chain (run {ev} = the student's -v8f3t graft, batch {bench}):
+    # 1. a routing verifier, full form, on UltraBERT d123's lists with the teachers' V3f probabilities on them (the
+    #    tiny's -ver3kd files: they do not depend on the student); 2. the student's own lists, routed by it; 3. both
+    #    teachers' V3g verifiers over those lists; 4. the final verifier on its own candidates and the V3g targets
+    "v3stu": "python -m v6.train.verifier3 train --run {ev} --out-run {ev}-ver3ff1 --data verifier_v3full.json"
+             " --lists-from ultrabert-380m-v8p3-d123 --lists-run ultrabert-380m-v8p3-d123-ver3 --warm rel --lr 2e-4 --head-lr 8e-4"
+             " --teacher-soft ultrabert-380m-v8p3-d123-ver3f,deberta-v3-large-v8p3-d123-ver3f --teach-run ettin-17m-s-v8f3t-ver3kd"
+             " --kd 0.8 --soft-weight 1.0 --candidates 1500000 --full --enc-lr 1e-4 --batch {bench} --upload &&"
+             " python -m v6.train.verifier3 prep --run {ev} --route-ver {ev}-ver3ff1 --data verifier_v3full.json"
+             " --out-run {ev}-ver3own --upload &&"
+             " python -m v6.train.verifier3 teach --run ultrabert-380m-v8p3-d123 --teacher-ver ultrabert-380m-v8p3-d123-ver3g"
+             " --data verifier_v3full.json --lists-from {ev} --lists-run {ev}-ver3own --batch 16 --out-run {ev}-ver3owng --upload &&"
+             " python -m v6.train.verifier3 teach --run deberta-v3-large-v8p3-d123 --teacher-ver deberta-v3-large-v8p3-d123-ver3g"
+             " --data verifier_v3full.json --lists-from {ev} --lists-run {ev}-ver3own --batch 16 --out-run {ev}-ver3owng --upload &&"
+             " python -m v6.train.verifier3 train --run {ev} --out-run {ev}-ver3owng --data verifier_v3full.json"
+             " --lists-from {ev} --lists-run {ev}-ver3own --teach-run {ev}-ver3owng --warm rel --lr 2e-4 --head-lr 8e-4"
+             " --teacher-soft ultrabert-380m-v8p3-d123-ver3g,deberta-v3-large-v8p3-d123-ver3g --kd 0.8 --soft-weight 1.0"
+             " --candidates 2000000 --full --enc-lr 1e-4 --batch {bench} --upload",
     # the XL release fix (2026-11-23): the stage 4 windows and the news training texts relabelled with the teachers
     # as released (their entity step reads those texts end to end): UltraBERT at span_boost 1.5 (its calibration),
     # DeBERTa's span-head graft with v8b's route; two shard processes at 0.45 of the GPU each
