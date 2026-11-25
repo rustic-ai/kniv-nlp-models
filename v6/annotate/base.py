@@ -212,6 +212,21 @@ def validate_payload(layer: str, payload: object, n: int,
                  if isinstance(f, dict) and all(k in f for k in ("head", "relation", "tail"))]
         return {"text": payload["text"].strip(), "facts": facts}, None, None
 
+    if layer == "kgconv":
+        if not isinstance(payload, list):
+            return None, "conversations is not a list", "parse"
+        out = []
+        for c in payload:
+            if not isinstance(c, dict):
+                continue
+            turns = [{"speaker": t["speaker"], "text": str(t["text"]).strip()} for t in c.get("turns") or []
+                     if isinstance(t, dict) and t.get("speaker") in ("user", "assistant") and str(t.get("text", "")).strip()]
+            facts = [{k: str(f[k]).strip() for k in ("head", "relation", "tail", "polarity", "modality")}
+                     for f in c.get("facts") or [] if isinstance(f, dict)
+                     and all(k in f for k in ("head", "relation", "tail", "polarity", "modality"))]
+            out.append({"turns": turns, "facts": facts})
+        return out, None, None
+
     if layer in ("kgvarjudge", "kgvarjudge4"):
         if isinstance(payload, dict):
             return payload, None, None

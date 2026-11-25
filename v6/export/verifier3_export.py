@@ -122,6 +122,8 @@ def main() -> int:
     ck = torch.load(CKPT_DIR / a.ver / "verifier.pt", map_location="cpu", weights_only=False)
     tr = sorted(trained_relations(ck.get("data", "verifier_v1.json")))
     desc = {r["name"]: r.get("description") or "" for r in load_bank()["relations"]}
+    from ..bizconv_tpl import bank_extra
+    desc = {**{n: x["description"] for n, x in bank_extra(desc).items()}, **desc}
     meta["trained"], meta["descriptions"] = tr, {n: desc.get(n, "") for n in tr}
     (a.out / "verifier_meta.json").write_text(json.dumps(meta, indent=1))
     for k, v in paths.items():

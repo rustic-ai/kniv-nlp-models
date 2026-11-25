@@ -253,7 +253,7 @@ def build_bundles() -> tuple[Path, Path, str]:
                          corpus / "kg_d2_concepts.json", corpus / "kg_d3_forms.json",
                          corpus / "label_para.json", corpus / "verifier_v1.json",
                          corpus / "verifier_v1c.json", corpus / "verifier_v3full.json",
-                         corpus / "teacher_label_extra.json")
+                         corpus / "verifier_v3biz.json", corpus / "teacher_label_extra.json")
              if p.exists()]
     # Keyed by every bundled side file's size and mtime: a name that ignores
     # one ships a stale copy of it (the Re-DocRED evidence was lost that way).
@@ -1274,6 +1274,19 @@ POST_JOBS = {
              " --lists-from {ev} --lists-run {ev}-ver3own --teach-run {ev}-ver3owng --warm rel --lr 2e-4 --head-lr 8e-4"
              " --teacher-soft ultrabert-380m-v8p3-d123-ver3g,deberta-v3-large-v8p3-d123-ver3g --kd 0.8 --soft-weight 1.0"
              " --candidates 2000000 --full --enc-lr 1e-4 --batch {bench} --upload",
+    # W5t: a student's -ver3owng recipe (the v3stu job's last step) on verifier_v3biz.json (v3full + the template
+    # business conversations, v6/bizconv_tpl.py), their labels at full weight, seen twice per epoch; {bench}: batch
+    "v3biz": "python -m v6.train.verifier3 train --run {ev} --out-run {ev}-ver3biz --data verifier_v3biz.json"
+             " --lists-from {ev} --lists-run {ev}-ver3own --teach-run {ev}-ver3owng --warm rel --lr 2e-4 --head-lr 8e-4"
+             " --teacher-soft ultrabert-380m-v8p3-d123-ver3g,deberta-v3-large-v8p3-d123-ver3g --kd 0.8 --soft-weight 1.0"
+             " --candidates 2000000 --full --enc-lr 1e-4 --batch {bench} --nosoft-full --repeat-prefix w5t: --repeat-n 2"
+             " --upload",
+    # the tiny's -ver3own recipe (V3f teachers, its own lists and teach files) on the same data
+    "v3biztiny": "python -m v6.train.verifier3 train --run {ev} --out-run {ev}-ver3biz --data verifier_v3biz.json"
+                 " --lists-from {ev} --lists-run {ev}-ver3own --teach-run {ev}-ver3own --warm rel --lr 2e-4 --head-lr 8e-4"
+                 " --teacher-soft ultrabert-380m-v8p3-d123-ver3f,deberta-v3-large-v8p3-d123-ver3f --kd 0.8 --soft-weight 1.0"
+                 " --candidates 2000000 --full --enc-lr 1e-4 --batch {bench} --nosoft-full --repeat-prefix w5t: --repeat-n 2"
+                 " --upload",
     # a v8 student's release-gate predictions (v6/train/gate_vm.sh): run {ev}, its -ver3owng verifier, v7.1 run {bench}
     "gate": "PYTHON=python bash v6/train/gate_vm.sh {ev} {ev}-ver3owng {bench}",
     # M3 (hand set) and M4 for the three v7.1 students as they shipped (no verifier, no article trim): the baselines

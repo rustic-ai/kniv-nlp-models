@@ -99,6 +99,8 @@ def _schemas() -> dict:
 
 def schema_of(rec, schemas):
     rid = rec["id"]
+    if rec.get("schema_names"):          # records that carry their schema (v6/bizconv_tpl.py)
+        return rec["schema_names"]
     s = schemas.get(rid) or schemas.get(rid.split(":var:")[0])
     return s if s else sorted({c["rel"] for c in rec["cands"]})
 
@@ -109,6 +111,8 @@ def prep(args) -> int:
     from ..label_bank import load as load_bank
     device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "cpu"))
     bank = {r["name"]: r for r in load_bank()["relations"]}
+    from ..bizconv_tpl import bank_extra
+    bank = {**bank_extra(bank), **bank}
     recs = json.loads((_corpus() / args.data).read_text())["records"]
     if args.merge:
         return merge_parts(args)
@@ -560,14 +564,27 @@ def collate(ps: list[dict], pad: int, device) -> dict:
     return {k: v.to(device) for k, v in out.items()}
 
 
-def loss_fn(lg, y, soft, w, soft_weight, kd=0.0):
+def loss_fn(lg, y, soft, w, soft_weight, kd=0.0, nosoft_full=False):
     """Labelled candidates: the weighted verdict loss, mixed with ``kd`` of
     the cross-entropy to their ``soft`` (a teacher's probabilities) where
-    they have one; the others: ``soft_weight`` of the cross-entropy to it."""
+    they have one; the others: ``soft_weight`` of the cross-entropy to it.
+    ``nosoft_full``: a labelled candidate with no teacher probabilities takes the
+    whole verdict loss (else ``1 - kd`` of it, as every labelled candidate)."""
     lab = y != SOFT
     loss = lg.new_zeros(())
     denom = 0.0
-    if lab.any():
+    if lab.any() and kd and nosoft_full:
+        has_s = soft.sum(-1) > 0
+        a, b = lab & has_s, lab & ~has_s
+        if a.any():
+            loss = loss + (1 - kd) * k_loss(lg[a], y[a], w) * float(a.sum())
+        if b.any():
+            loss = loss + k_loss(lg[b], y[b], w) * float(b.sum())
+        denom += float(lab.sum())
+        if a.any():
+            lk = -(soft[a][:, :lg.size(1)] * torch.log_softmax(lg[a].float(), -1)).sum(-1).mean()
+            loss = loss + kd * lk * float(a.sum())
+    elif lab.any():
         l1 = k_loss(lg[lab], y[lab], w)
         loss = loss + (1 - kd if kd else 1.0) * l1 * float(lab.sum())
         denom += float(lab.sum())
@@ -687,6 +704,8 @@ def _setup(args, device):
     base, tok, spec, vocab, _ = load_run(args.run, args.repo, device, args.local)
     base.eval()
     bank = {r["name"]: r for r in load_bank()["relations"]}
+    from ..bizconv_tpl import bank_extra
+    bank = {**bank_extra(bank), **bank}
     recs = json.loads((_corpus() / args.data).read_text())["records"]
     return base, tok, bank, recs
 
@@ -733,6 +752,10 @@ def train(args) -> int:
         conv = [r for r in train_recs if r.get("speakers")]
         train_recs = train_recs + conv * (args.conv_repeat - 1)
         print(f"{len(conv):,} conversation records repeated {args.conv_repeat}x", flush=True)
+    if getattr(args, "repeat_prefix", None) and args.repeat_n > 1:     # e.g. the template conversations (w5t:)
+        rep = [r for r in train_recs if r["id"].startswith(args.repeat_prefix)]
+        train_recs = train_recs + rep * (args.repeat_n - 1)
+        print(f"{len(rep):,} records with ids {args.repeat_prefix}* repeated {args.repeat_n}x", flush=True)
     H = held_sets(recs, extra, tok, bank, args)
     held = {s: f(random.Random(1)) for s, (_, f) in H.items()}
     if args.held_conv:              # V1c's held-out sets have no conversations at all: a slice of the held split's
@@ -818,7 +841,7 @@ def train(args) -> int:
             g["lr"] = lr * max(f, 0.02)
         with torch.autocast(device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"):
             lg = model(b)
-        loss = loss_fn(lg, b["y"], b["soft"], w, args.soft_weight, args.kd)
+        loss = loss_fn(lg, b["y"], b["soft"], w, args.soft_weight, args.kd, getattr(args, "nosoft_full", False))
         step += 1
         if not torch.isfinite(loss):
             print(f"step {step}: non-finite loss, skipped", flush=True)
@@ -1130,6 +1153,10 @@ def main() -> int:
     ap.add_argument("--conv-repeat", type=int, default=1, help="train: conversation records seen this many times per epoch")
     ap.add_argument("--held-conv", type=int, default=0, help="train: held-split conversation records read at each eval (0: none)")
     ap.add_argument("--hedge-weight", type=float, default=1.5)
+    ap.add_argument("--nosoft-full", action="store_true", help="train: labelled candidates without teacher "
+                    "probabilities take the whole verdict loss (else 1 - kd)")
+    ap.add_argument("--repeat-prefix", help="train: records whose id starts with this are seen --repeat-n times per epoch")
+    ap.add_argument("--repeat-n", type=int, default=1)
     ap.add_argument("--seed", type=int, default=13)
     ap.add_argument("--upload", action="store_true")
     ap.add_argument("--warm", choices=["v1c", "rel", "none"], default="v1c",

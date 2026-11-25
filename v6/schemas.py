@@ -453,6 +453,39 @@ KGSYN_SCHEMA = _envelope("synthetic_passage", {
 })
 
 
+# W5 (business conversations): several short conversations per request, each with its turns and the facts it
+# states, polarity and modality included (v6/bizconv_gen.py).
+KGCONV_SCHEMA = _envelope("conversations", {
+    "conversations": _array_of(
+        {
+            "type": "object",
+            "properties": {
+                "turns": _array_of(
+                    {"type": "object",
+                     "properties": {"speaker": {"type": "string", "enum": ["user", "assistant"]},
+                                    "text": {"type": "string"}},
+                     "required": ["speaker", "text"], "additionalProperties": False},
+                    "the conversation's turns in order"),
+                "facts": _array_of(
+                    {"type": "object",
+                     "properties": {
+                         "head": {"type": "string", "description": "the head: 'user' or 'assistant' for a speaker, "
+                                                                   "else the mention exactly as written"},
+                         "relation": {"type": "string"},
+                         "tail": {"type": "string", "description": "the tail mention exactly as written"},
+                         "polarity": {"type": "string", "enum": ["positive", "negative"]},
+                         "modality": {"type": "string", "enum": ["asserted", "hypothetical", "planned", "desired",
+                                                                 "questioned", "reported"]},
+                     },
+                     "required": ["head", "relation", "tail", "polarity", "modality"], "additionalProperties": False},
+                    "every fact the conversation states for the listed relations"),
+            },
+            "required": ["turns", "facts"], "additionalProperties": False,
+        },
+        "the conversations, in the order requested"),
+})
+
+
 # D2 (v8 plan r2): other names a user might give one relation.
 KGPARA_SCHEMA = _envelope("relation_names", {
     "names": _array_of(
@@ -485,6 +518,7 @@ SCHEMAS = {
     "kgpara": KGPARA_SCHEMA,
     "kgvarjudge4": KGVARJUDGE4_SCHEMA,
     "kgsyn": KGSYN_SCHEMA,
+    "kgconv": KGCONV_SCHEMA,
     "discover": DISCOVER_SCHEMA,
     "cls": CLS_SCHEMA,
     "sentiment": SENTIMENT_SCHEMA,
@@ -506,7 +540,7 @@ PAYLOAD_KEY = {
     "dep": "arcs", "srl": "tags", "rel": "triples",
     "cls": "labels", "sentiment": "sentiment", "keywords": "keywords",
     "discover": "relations", "bankmerge": "relations", "kg": "knowledge", "kgjudge": "verdicts", "kgcand": "verdicts", "kgcandk": "verdicts",
-    "kgvar": "variants", "kgvarjudge": "verdicts", "kgsyn": "passage",
+    "kgvar": "variants", "kgvarjudge": "verdicts", "kgsyn": "passage", "kgconv": "conversations",
     "kgvar4": "variants", "kgvarjudge4": "verdicts", "kgpara": "names",
 }
 

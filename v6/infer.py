@@ -207,6 +207,8 @@ class Extractor:
         from .label_bank import load as load_bank
         self.verifier = m
         self.ver_bank = {r["name"]: r for r in load_bank()["relations"]}
+        from .bizconv_tpl import bank_extra
+        self.ver_bank = {**bank_extra(self.ver_bank), **self.ver_bank}
         self.ver_threshold, self.ver_floor = float(threshold), float(floor)
         import os as _os
         if _os.environ.get("KNIV_VER_FLOOR"):      # a reading at another candidate floor (the runtime's verifier.floor)
