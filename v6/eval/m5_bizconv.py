@@ -28,6 +28,32 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 DATA = REPO / "data" / "v6-eval" / "m5_bizconv.json"
 OUT = REPO / "v6" / "runs" / "m5-bizconv"
+# M6: the written-to-order conversations both judges agreed on (v6/bizconv_gen.py pilots), natural phrasing
+DATA6 = REPO / "data" / "v6-eval" / "m6_bizconv_natural.json"
+OUT6 = REPO / "v6" / "runs" / "m6-bizconv"
+
+
+def use_set(name: str) -> None:
+    global DATA, OUT, _OK
+    if name == "m6":
+        DATA, OUT, _OK = DATA6, OUT6, None
+
+
+def build_m6() -> int:
+    """M6 from the pilots' kept conversations: their turns, schema (targets and distractors) and facts."""
+    from ..bizconv_gen import OUT as GEN
+    items = []
+    for tag in ("pilot", "pilot-b"):
+        for r in json.loads((GEN / f"{tag}.json").read_text())["kept"]:
+            items.append({"id": f"m6:{r['id']}", "pattern": "w5a" if tag == "pilot" else "w5b",
+                          "turns": [[t["speaker"], t["text"]] for t in r["turns"]], "relations": r["relations"],
+                          "entity_types": [{"name": t} for t in ("organization", "person", "location", "product",
+                                                                 "job title")],
+                          "want": [[f["head"], f["relation"], f["tail"], f["polarity"], f["modality"]]
+                                   for f in r["facts"]], "ok": []})
+    DATA6.write_text(json.dumps({"source": "v6/bizconv_gen.py pilots, kept by both judges", "items": items}, indent=1))
+    print(f"{len(items)} items -> {DATA6}")
+    return 0
 SEED = 11
 PER_PATTERN = 20
 
@@ -277,13 +303,17 @@ def _slot(f, r):
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("cmd", choices=["build", "score", "table"])
+    ap.add_argument("cmd", choices=["build", "build-m6", "score", "table"])
+    ap.add_argument("--set", default="m5", choices=["m5", "m6"])
     ap.add_argument("--release", type=Path)
     ap.add_argument("--hub", help="a released repo, e.g. kniv-v7-medium-en (from the local cache)")
     ap.add_argument("--revision", default="main")
     ap.add_argument("--int8", action="store_true")
     ap.add_argument("--label")
     a = ap.parse_args()
+    use_set(a.set)
+    if a.cmd == "build-m6":
+        return build_m6()
     if a.cmd == "build":
         return build()
     if a.cmd == "table":

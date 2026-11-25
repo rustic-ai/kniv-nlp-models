@@ -1287,6 +1287,19 @@ POST_JOBS = {
                  " --teacher-soft ultrabert-380m-v8p3-d123-ver3f,deberta-v3-large-v8p3-d123-ver3f --kd 0.8 --soft-weight 1.0"
                  " --candidates 2000000 --full --enc-lr 1e-4 --batch {bench} --nosoft-full --repeat-prefix w5t: --repeat-n 2"
                  " --upload",
+    # W5t gate: a student with its -ver3biz verifier, speaker facts through it (KNIV_VER_SPEAKERS=verifier), the
+    # article trim: M1 (500 short texts, verified down to p 0.05), CoNLL04 end to end, M3 hand set at 0.6; outputs
+    # as {ev}/bizgate-outputs.tar.gz ({bench}: extra environment, e.g. KNIV_DROP_PROFORMS=0)
+    "bizgate": "export {bench}; export KNIV_TRIM_DET=1 KNIV_VERIFIER={ev}-ver3biz KNIV_VER_SPEAKERS=verifier;"
+               " touch /content/bizgate.start;"
+               " KNIV_VER_THRESHOLD=0.05 python -m v6.eval.m1_precision predict --run {ev} --short 500 --configs ver --tag=-bizgate &&"
+               " KNIV_VER_THRESHOLD=0.05 python -m v6.eval.m1_precision predict --run {ev} --set conll04 --configs ver --tag=-c4bizgate &&"
+               " KNIV_VER_THRESHOLD=0.6 python -m v6.eval.m3_negation predict --run {ev} --set hand --device cuda &&"
+               " find v6/runs -type f -newer /content/bizgate.start ! -name '*.pt' > /content/bizgate-files.txt &&"
+               " tar czf /content/bizgate-outputs.tar.gz -T /content/bizgate-files.txt &&"
+               " python -c \"import os; from huggingface_hub import HfApi; HfApi(token=os.environ['HF_TOKEN']).upload_file("
+               "path_or_fileobj='/content/bizgate-outputs.tar.gz', path_in_repo='{ev}/bizgate-outputs.tar.gz',"
+               " repo_id='dragonscale-ai/kniv-v6-runs'); print('uploaded bizgate outputs')\"",
     # a v8 student's release-gate predictions (v6/train/gate_vm.sh): run {ev}, its -ver3owng verifier, v7.1 run {bench}
     "gate": "PYTHON=python bash v6/train/gate_vm.sh {ev} {ev}-ver3owng {bench}",
     # M3 (hand set) and M4 for the three v7.1 students as they shipped (no verifier, no article trim): the baselines

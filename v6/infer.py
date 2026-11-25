@@ -161,7 +161,8 @@ class Extractor:
         self.ver_veto_frozen = True     # False: the verifier decides those too (guard-rail readings)
         # "margin": a candidate with a speaker argument ("I live in ...") keeps the
         # margin rule (the v8 tiny's verifier rejects first-person facts)
-        self.ver_speakers = (cal.get("verifier") or {}).get("speakers") or _os.environ.get("KNIV_VER_SPEAKERS", "verifier")
+        self.ver_speakers = (_os.environ.get("KNIV_VER_SPEAKERS") or (cal.get("verifier") or {}).get("speakers")
+                             or "verifier")
         self.rd_names = rd
         # Plan r4 review step 2: drop a leading article ("the", "a", "an";
         # capitalised only at a sentence start) from every entity mention.
