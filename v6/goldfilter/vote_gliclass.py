@@ -19,7 +19,7 @@ import torch
 from gliclass import GLiClassModel, ZeroShotClassificationPipeline
 from transformers import AutoTokenizer
 
-from v6.goldfilter.common import premise
+from v6.goldfilter.common import premise, with_swap
 
 READINGS = {
     "states the fact as true": "supported",
@@ -66,8 +66,9 @@ def main() -> int:
             chunk = todo[i : i + a.batch]
             texts = []
             for x in chunk:
-                r = recs[x["ri"]]
-                p = premise(r, r["cands"][x["ci"]], speakers=True, context=1)
+                c = recs[x["ri"]]["cands"][x["ci"]]
+                r = with_swap(recs[x["ri"]], c)
+                p = premise(r, c, speakers=True, context=1)
                 texts.append(f"Candidate fact: {x['head']} --{x['rel']}--> {x['tail']}\nPassage:\n{p}")
             res = pipe(texts, labels, prompt=PROMPT, threshold=0.0, batch_size=a.batch)
             for x, rr in zip(chunk, res):

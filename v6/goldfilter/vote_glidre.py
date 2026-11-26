@@ -19,6 +19,8 @@ from pathlib import Path
 import torch
 from glidre import GLiDRE
 
+from v6.goldfilter.common import with_swap
+
 
 def passage(r: dict, c: dict, context: int = 1):
     """Text of the sentences around the closest head/tail mentions, with the
@@ -75,8 +77,8 @@ def main() -> int:
     t0 = time.time()
     with out.open("a") as f:
         for n, x in enumerate(todo, 1):
-            r = recs[x["ri"]]
-            text, mh, mt = passage(r, r["cands"][x["ci"]])
+            c = recs[x["ri"]]["cands"][x["ci"]]
+            text, mh, mt = passage(with_swap(recs[x["ri"]], c), c)
             label = x["rel"].replace("(s)", "").upper()
             score = None
             if mh and mt:

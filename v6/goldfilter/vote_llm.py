@@ -19,7 +19,7 @@ from pathlib import Path
 from mlx_lm import batch_generate, load
 from mlx_lm.sample_utils import make_sampler
 
-from v6.goldfilter.common import premise
+from v6.goldfilter.common import premise, with_swap
 
 VERDICTS = ["supported", "not_supported", "negated", "hypothetical", "planned",
             "desired", "questioned", "reported"]
@@ -96,6 +96,7 @@ def main() -> int:
             for x in chunk:
                 r = recs[x["ri"]]
                 c = r["cands"][x["ci"]]
+                r = with_swap(r, c)
                 p = premise(r, c, speakers=True, context=a.context)
                 # head and tail are already in the candidate's own direction
                 s_ = prompt_for(tok, p, x["head"], x["rel"], x["tail"])

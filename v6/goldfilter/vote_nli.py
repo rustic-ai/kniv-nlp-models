@@ -24,7 +24,7 @@ from pathlib import Path
 import torch
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
-from v6.goldfilter.common import premise, verbalise
+from v6.goldfilter.common import premise, verbalise, with_swap
 
 
 def main() -> int:
@@ -63,6 +63,7 @@ def main() -> int:
             for x in chunk:
                 r = recs[x["ri"]]
                 c = r["cands"][x["ci"]]
+                r = with_swap(r, c)
                 p = premise(r, c)
                 hy = verbalise(x["head"], x["rel"], x["tail"])
                 pre += [p, p]

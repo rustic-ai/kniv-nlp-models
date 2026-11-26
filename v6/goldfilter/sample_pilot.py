@@ -20,6 +20,8 @@ import math
 import random
 from pathlib import Path
 
+from v6.goldfilter.common import with_swap
+
 
 def main() -> int:
     ap = argparse.ArgumentParser()
@@ -65,6 +67,7 @@ def main() -> int:
             w = len(strata[k]) / alloc[k]
             for ri, ci in pick:
                 r, c = recs[ri], recs[ri]["cands"][ci]
+                r = with_swap(r, c)
                 f.write(json.dumps({
                     "ri": ri, "rid": r["id"], "ci": ci, "stratum": list(k), "weight": w,
                     "head": r["names"][c["h"]], "tail": r["names"][c["t"]],

@@ -40,3 +40,19 @@ def premise(r: dict, c: dict, speakers: bool = False, context: int = 0) -> str:
         text = " ".join(r["tokens"][s[0]:s[1]])
         out.append(f"{who}: {text}" if who else text)
     return "\n".join(out)
+
+
+def with_swap(r: dict, c: dict) -> dict:
+    """The record as the candidate sees it. A ``neg:argument`` candidate keeps
+    the original head/tail ids and carries ``swap = [k, [a, b]]``: span a:b
+    (the argument cut or widened by a token) stands in for entity k's
+    mentions and name, as in training (v6/train/verifier.py, _markers)."""
+    sw = c.get("swap")
+    if not sw:
+        return r
+    k, (a, b) = sw[0], sw[1]
+    ents = list(r["entities"])
+    ents[k] = [[a, b]]
+    names = list(r["names"])
+    names[k] = " ".join(r["tokens"][a:b])
+    return dict(r, entities=ents, names=names)
