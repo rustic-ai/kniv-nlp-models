@@ -45,13 +45,15 @@ def main() -> int:
     ap.add_argument("--int8", action="store_true", help="the release's quantized graphs (q8e, else INT8)")
     ap.add_argument("--variant", help="a graph fallback chain instead, e.g. int8,fp16 (reports agreement)")
     ap.add_argument("--open", action="store_true", help="also the schema-free facts (linguistic layer)")
+    ap.add_argument("--device", help="the PyTorch side's device (default: the Extractor's, MPS on a Mac; the "
+                    "ONNX side runs on CPU)")
     ap.add_argument("--conll04", type=int, default=0, help="also the first N CoNLL04 test texts (run with "
                     "KNIV_UNSEEN_FROM=<route run> so the PyTorch side routes as the release does)")
     a = ap.parse_args()
     from kniv_v7.runtime import Kniv
     from kniv_v7.open_facts import decode
     from ..infer import Extractor
-    ex = Extractor(a.run)
+    ex = Extractor(a.run, device=a.device)
     ex.use_verifier(a.ver, threshold=0.6)
     ex.ver_on = True
     kn = Kniv(a.release, int8=a.int8, variant=a.variant)
