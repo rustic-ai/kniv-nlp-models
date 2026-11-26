@@ -65,15 +65,15 @@ def main() -> int:
     ap.add_argument("--device", default="mps" if torch.backends.mps.is_available() else "cpu")
     a = ap.parse_args()
 
-    recs = {r["id"]: r for r in json.loads(Path(a.src).read_text())["records"]}
+    recs = json.loads(Path(a.src).read_text())["records"]
     items = [json.loads(l) for l in open(a.sample)]
     if a.limit:
         items = items[: a.limit]
     out = Path(a.out)
     done = set()
     if out.exists():
-        done = {(j["rid"], j["ci"]) for j in map(json.loads, open(out))}
-    todo = [x for x in items if (x["rid"], x["ci"]) not in done]
+        done = {(j["ri"], j["ci"]) for j in map(json.loads, open(out))}
+    todo = [x for x in items if (x["ri"], x["ci"]) not in done]
 
     tok = AutoTokenizer.from_pretrained(a.model)
     model = AutoModelForSequenceClassification.from_pretrained(a.model).to(a.device).eval()
@@ -88,7 +88,7 @@ def main() -> int:
             chunk = todo[i : i + a.batch]
             pre, hyp = [], []
             for x in chunk:
-                r = recs[x["rid"]]
+                r = recs[x["ri"]]
                 c = r["cands"][x["ci"]]
                 p = premise(r, c)
                 hy = verbalise(x["head"], x["rel"], x["tail"])
@@ -100,7 +100,7 @@ def main() -> int:
             for k, x in enumerate(chunk):
                 pf, pn = pr[2 * k], pr[2 * k + 1]
                 f.write(json.dumps({
-                    "rid": x["rid"], "ci": x["ci"],
+                    "ri": x["ri"], "rid": x["rid"], "ci": x["ci"],
                     "fact_entail": round(float(pf[ent]), 4),
                     "fact_contra": round(float(pf[con]), 4) if con is not None else None,
                     "neg_entail": round(float(pn[ent]), 4),

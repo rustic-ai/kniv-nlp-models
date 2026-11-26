@@ -66,7 +66,7 @@ def main() -> int:
             for ri, ci in pick:
                 r, c = recs[ri], recs[ri]["cands"][ci]
                 f.write(json.dumps({
-                    "rid": r["id"], "ci": ci, "stratum": list(k), "weight": w,
+                    "ri": ri, "rid": r["id"], "ci": ci, "stratum": list(k), "weight": w,
                     "head": r["names"][c["h"]], "tail": r["names"][c["t"]],
                     "rel": c["rel"], "swap": c.get("swap", False),
                     "verdict": k[1],
