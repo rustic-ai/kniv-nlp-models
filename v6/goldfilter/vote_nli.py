@@ -24,34 +24,7 @@ from pathlib import Path
 import torch
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
-VERBISH = ("has", "is", "was", "uses", "used", "located", "part of", "affects",
-           "causes", "caused", "produces", "produced", "creates", "created",
-           "supports", "enables", "influences", "contributes", "participates",
-           "applies", "occurred", "held", "provided", "based", "subtype",
-           "subclass", "instance", "owned", "owns", "works", "member")
-
-
-def verbalise(h: str, rel: str, t: str) -> str:
-    r = rel.replace("(s)", "")
-    if r.startswith(VERBISH) or r.split()[-1] in {"of", "in", "by", "for", "to", "at", "with", "on", "from"}:
-        if r.startswith(("subtype", "subclass", "instance", "part of", "member")):
-            r = "is " + ("a " if not r.startswith("part") else "") + r
-        return f"{h} {r} {t}."
-    return f"The {r} of {h} is {t}."
-
-
-def premise(r: dict, c: dict) -> str:
-    ents = r["entities"]
-    best = None
-    for a in ents[c["h"]]:
-        for b in ents[c["t"]]:
-            dist = abs(a[0] - b[0])
-            if best is None or dist < best[0]:
-                best = (dist, min(a[0], b[0]), max(a[1], b[1]))
-    _, lo, hi = best
-    spans = [s for s in r["sentence_spans"] if s[1] > lo and s[0] < hi]
-    s0, s1 = spans[0][0], spans[-1][1]
-    return " ".join(r["tokens"][s0:s1])
+from v6.goldfilter.common import premise, verbalise
 
 
 def main() -> int:

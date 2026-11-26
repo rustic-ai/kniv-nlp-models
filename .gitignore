@@ -124,3 +124,4 @@ v6/**/*.py.sha1
 # v8 release directories (model weights)
 release-v8/
 .venv-gold/
+.venv-llm/
