@@ -125,3 +125,4 @@ v6/**/*.py.sha1
 release-v8/
 .venv-gold/
 .venv-llm/
+.venv-gliclass/
