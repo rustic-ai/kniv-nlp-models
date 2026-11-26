@@ -21,6 +21,8 @@ from mlx_lm.sample_utils import make_sampler
 
 from v6.goldfilter.common import premise, with_swap
 
+PREFILL = '{"verdict": "'
+
 VERDICTS = ["supported", "not_supported", "negated", "hypothetical", "planned",
             "desired", "questioned", "reported"]
 
@@ -46,7 +48,12 @@ def prompt_for(tok, passage: str, h: str, rel: str, t: str) -> str:
             f"Candidate fact: head = \"{h}\"; relation = \"{rel}\"; tail = \"{t}\"\n"
             "(read as: head --relation--> tail)")
     msgs = [{"role": "user", "content": user}]
-    return tok.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False)
+    s = tok.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False)
+    if "<|turn>model" in s:
+        # Gemma 4 E4B reasons in its answer even with thinking off: start the
+        # JSON reply for it (an empty thought block alone was not enough)
+        s += "<|channel>thought\n<channel|>" + PREFILL
+    return s
 
 
 def parse(text: str) -> dict:
@@ -92,7 +99,7 @@ def main() -> int:
     with out.open("a") as f:
         for i in range(0, len(todo), a.batch):
             chunk = todo[i : i + a.batch]
-            prompts = []
+            prompts, prompts_text = [], []
             for x in chunk:
                 r = recs[x["ri"]]
                 c = r["cands"][x["ci"]]
@@ -100,9 +107,12 @@ def main() -> int:
                 p = premise(r, c, speakers=True, context=a.context)
                 # head and tail are already in the candidate's own direction
                 s_ = prompt_for(tok, p, x["head"], x["rel"], x["tail"])
+                prompts_text.append(s_)
                 prompts.append(tok.encode(s_, add_special_tokens=False))
             res = batch_generate(model, tok, prompts, max_tokens=60, sampler=sampler)
             for x, text in zip(chunk, res.texts):
+                if PREFILL in prompts_text[0]:
+                    text = PREFILL + text
                 j = parse(text)
                 bad += j["verdict"] is None
                 f.write(json.dumps({"ri": x["ri"], "rid": x["rid"], "ci": x["ci"], **j,
