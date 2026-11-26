@@ -58,7 +58,7 @@ def main() -> int:
     # form, which transformers 4.x cannot read; they are the ordinary specials
     tok = AutoTokenizer.from_pretrained(a.model, extra_special_tokens={})
     pipe = ZeroShotClassificationPipeline(model, tok, classification_type="single-label",
-                                          max_length=1024, device=a.device)
+                                          max_length=1024, device=torch.device(a.device))
     labels = list(READINGS)
     t0 = time.time()
     with out.open("a") as f:
