@@ -111,7 +111,7 @@ def main() -> int:
                 prompts.append(tok.encode(s_, add_special_tokens=False))
             res = batch_generate(model, tok, prompts, max_tokens=60, sampler=sampler)
             for x, text in zip(chunk, res.texts):
-                if PREFILL in prompts_text[0]:
+                if prompts_text[0].endswith(PREFILL):   # the instructions also contain PREFILL
                     text = PREFILL + text
                 j = parse(text)
                 bad += j["verdict"] is None
