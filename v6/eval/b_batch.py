@@ -2,7 +2,7 @@
 has read, and fold the verdicts back into the run's label files.
 
     uv run python -m v6.eval.b_batch trim --run m1v3-n500 --out m1det-n500    # leading articles trimmed in every config
-    uv run python -m v6.eval.b_batch delta --run m1v3-n500                     # preds-m1v3-n500-new.pkl: unread facts only
+    uv run python -m v6.eval.b_batch delta --run m1v3-n500 [--configs v8m6]    # preds-m1v3-n500-new.pkl: unread facts only
     uv run python -m v6.eval.m1_precision judge --run m1v3-n500-new --version c3 --judge astra   # and deepseek
     uv run python -m v6.eval.b_batch fold --run m1v3-n500                      # verdicts into the run's astra / deepseek labels
     uv run python -m v6.eval.s5_judges merge --run m1v3-n500                   # agreement
@@ -33,13 +33,16 @@ def _k(f):
     return (set(f["key"][0]), f["key"][1], set(f["key"][2]))
 
 
-def _new(P, labs):
-    """Per text: the distinct unread keys and, for each, the configs predicting it."""
+def _new(P, labs, configs=None):
+    """Per text: the distinct unread keys and, for each, the configs predicting it
+    (only ``configs`` when given: ``delta`` and ``fold`` must get the same list)."""
     out = []
     for i in range(len(P["items"])):
         known = [[_k(f) for f in L["texts"][i]["facts"]] for L in labs]
         new = []
         for cfg, per in P["preds"].items():
+            if configs and cfg not in configs:
+                continue
             for k in per[i]:
                 kk = (set(k[0]), k[1], set(k[2]))
                 if all(any(_same(kk, x) for x in kn) for kn in known):
@@ -55,10 +58,10 @@ def _new(P, labs):
     return out
 
 
-def delta(run: str) -> int:
+def delta(run: str, configs=None) -> int:
     P = pickle.loads((OUT / f"preds-{run}.pkl").read_bytes())
     labs = [json.loads(labels_path(run, j, "c3").read_text()) for j in JUDGES]
-    new = _new(P, labs)
+    new = _new(P, labs, configs)
     items = [{**it, "facts": []} for it in P["items"]]
     keys = [[(frozenset(k[0]), k[1], frozenset(k[2])) for k, _ in n] for n in new]
     D = {"run": f"{run}-new", "items": items, "preds": {"new": keys},
@@ -69,10 +72,10 @@ def delta(run: str) -> int:
     return 0
 
 
-def fold(run: str) -> int:
+def fold(run: str, configs=None) -> int:
     P = pickle.loads((OUT / f"preds-{run}.pkl").read_bytes())
     labs = [json.loads(labels_path(run, j, "c3").read_text()) for j in JUDGES]
-    new = _new(P, labs)
+    new = _new(P, labs, configs)
     for j, L in zip(JUDGES, labs):
         D = json.loads(labels_path(f"{run}-new", j, "c3").read_text())
         added = unread = 0
@@ -128,8 +131,11 @@ def main() -> int:
     ap.add_argument("cmd", choices=["delta", "fold", "trim"])
     ap.add_argument("--run", required=True)
     ap.add_argument("--out")
+    ap.add_argument("--configs", help="comma-separated configs whose unread facts to judge (default: all); "
+                    "give fold the same list as delta")
     a = ap.parse_args()
-    return delta(a.run) if a.cmd == "delta" else fold(a.run) if a.cmd == "fold" else trim(a.run, a.out)
+    cf = set(a.configs.split(",")) if a.configs else None
+    return delta(a.run, cf) if a.cmd == "delta" else fold(a.run, cf) if a.cmd == "fold" else trim(a.run, a.out)
 
 
 if __name__ == "__main__":

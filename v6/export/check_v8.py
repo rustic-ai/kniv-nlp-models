@@ -47,6 +47,8 @@ def main() -> int:
     ap.add_argument("--open", action="store_true", help="also the schema-free facts (linguistic layer)")
     ap.add_argument("--device", help="the PyTorch side's device (default: the Extractor's, MPS on a Mac; the "
                     "ONNX side runs on CPU)")
+    ap.add_argument("--gaps", type=int, default=0, help="print the K largest verifier probability gaps "
+                    "(text id, fact, PyTorch p, runtime p)")
     ap.add_argument("--conll04", type=int, default=0, help="also the first N CoNLL04 test texts (run with "
                     "KNIV_UNSEEN_FROM=<route run> so the PyTorch side routes as the release does)")
     a = ap.parse_args()
@@ -66,6 +68,7 @@ def main() -> int:
            "read_pt": 0, "read_rt": 0, "p_maxdiff": 0.0, "open_pt": 0, "open_rt": 0, "open_shared": 0}
     by_set: dict = {}
     show = []
+    gaps = []
     for it in its:
         w = {"tokens": it["tokens"], "sentence_spans": [list(x) for x in it["sentence_spans"]]}
         if it.get("speakers"):
@@ -95,6 +98,8 @@ def main() -> int:
             pa, pb = A[k].get("p"), B[k].get("verifier")
             if pa is not None and pb is not None:
                 tot["p_maxdiff"] = max(tot["p_maxdiff"], abs(pa - pb))
+                if a.gaps:
+                    gaps.append((abs(pa - pb), it["id"], k, pa, pb))
                 if ea == eb:                     # texts whose entities agree: the export's own difference
                     tot["p_maxdiff_same_entities"] = max(tot.get("p_maxdiff_same_entities", 0.0), abs(pa - pb))
             elif (pa is None) != (pb is None):
@@ -114,6 +119,8 @@ def main() -> int:
         print(k, v)
     for x in show:
         print("differs:", x)
+    for g in sorted(gaps, reverse=True)[: a.gaps]:
+        print("gap %.4f %s %s pt=%.4f rt=%.4f" % g)
     # exact where the entities agree (entities may differ where the PyTorch span decoder
     # proposes a span across a sentence boundary, which the runtime never does)
     exact = (tot.get("facts_equal_same_entities") == tot.get("same_entities")
