@@ -43,20 +43,20 @@ def facts_rows(p8: str, d: str, p71: str, ff8: str, dff: str, ff71: str) -> list
             ("Facts in short texts: false facts per 100 texts at that recall", f"**{ff8}** ({dff})", ff71)]
 
 
-SPEAK_MARGIN = ("a fact with a speaker as an argument (\"I live in ...\") is kept by the relation margin "
-                "alone; the verifier reads the other facts")
-SPEAK_VER = "facts with a speaker as an argument are read by the verifier like any other"
+SPEAK_MARGIN = ("the relation margin alone decides facts with a speaker as an argument (\"I live in ...\"); "
+                "the verifier reads every other fact")
+SPEAK_VER = "the verifier reads facts with a speaker as an argument like any other fact"
 VETO_OFF = ("for the 96 common relations the model was trained on (place of birth, employer, ...), the "
-            "relation margin decides; 0 means the verifier does not veto them")
+            "relation margin decides; at 0 the verifier never vetoes them")
 VETO_ON = ("for the 96 common relations the model was trained on (place of birth, employer, ...), the "
-           "relation margin decides and the verifier only vetoes a fact below this probability")
+           "relation margin decides and the verifier vetoes only a fact below this probability")
 
 
 def int8_text(shared: str, flips: str, gold: str) -> str:
-    return (f"`int8=True` loads block-wise 8-bit encoder passes and verifier. Against fp32 on held-out "
-            f"texts, {shared} of facts are the same, the verifier's keep-or-drop decision changes on "
-            f"{flips} of the facts it reads, and every linguistic and benchmark score is within {gold} "
-            "points.")
+    return (f"`int8=True` loads block-wise 8-bit encoder passes and verifier, and tracks fp32 closely. "
+            f"On held-out texts {shared} of facts are the same as fp32, the verifier's keep-or-drop "
+            f"decision changes on {flips} of the facts it reads, and every linguistic and benchmark "
+            f"score is within {gold} points.")
 
 
 QS_CONV = ["user lives in Berlin positive asserted", "user employer Siemens positive asserted"]
@@ -67,21 +67,21 @@ QS_HALLECK = ["Henry Wager Halleck date of birth January 16 , 1815 positive asse
 OPEN_JOIN = "Henry Wager Halleck | join | the Confederate army negative -> military branch"
 OPEN_WAS = "Henry Wager Halleck | was | a United States Army officer positive -> military branch"
 
-STUDENT_ABOUT = ("The {size} model is a distilled student: its knowledge layer and verifier learned "
+STUDENT_ABOUT = ("The {size} model is a distilled student. Its knowledge layer and verifier learned "
                  "from the two v8 teachers ([kniv-v8-xlarge-u-en](https://huggingface.co/{org}/kniv-v8-xlarge-u-en) "
                  "and [kniv-v8-xlarge-d-en](https://huggingface.co/{org}/kniv-v8-xlarge-d-en)).")
 
 MODELS: dict[str, dict] = {
     "ettin-17m": {
         "size": "tiny", "repo": "kniv-v8-tiny-en", "run": "ettin-17m-s-v8f3t", "verifier": "ettin-17m-s-v8f3t-ver3own",
-        "about": STUDENT_ABOUT.replace("{size}", "tiny") + " It is the smallest and fastest v8 model, for CPUs "
-                 "and browsers.",
-        "changes": "- **Fewer false facts.** On held-out short texts, 18 points more precise at v7.1 tiny's "
-                   "recall, with 308 fewer false facts per 100 texts.\n"
-                   "- **New relations.** CoNLL04 (mostly relations it never trained on) 0.203 -> 0.456 "
+        "about": STUDENT_ABOUT.replace("{size}", "tiny") + " It is the smallest and fastest v8 model, built "
+                 "for CPUs and browsers.",
+        "changes": "- 18 points more precise on held-out short texts at v7.1 tiny's recall, with 308 fewer "
+                   "false facts per 100 texts.\n"
+                   "- Stronger on new relations: CoNLL04 (mostly relations it never trained on) 0.203 -> 0.456 "
                    "with gold entities; FewRel zero-shot 0.773 -> 0.849 (5-way).\n"
-                   "- **Business conversations.** Exact on 147 of 400 templated conversations (v7.1: 22).\n"
-                   "- **Schema-free facts** and the **fact verifier** (above).",
+                   "- Exact on 147 of 400 templated business conversations (v7.1: 22).\n"
+                   "- New outputs: schema-free facts and the fact verifier (above).",
         "qs_conv": QS_CONV, "qs_halleck": QS_HALLECK,
         "qs_open": [OPEN_JOIN + "    (INT8 only, verifier 0.20 at the threshold; fp32 drops it)", OPEN_WAS],
         "threshold": "0.6", "veto": "0.0", "veto_text": VETO_OFF, "speakers": "margin", "speakers_text": SPEAK_MARGIN,
@@ -100,21 +100,21 @@ MODELS: dict[str, dict] = {
             ("Schema-free facts: precision / true facts per text", "0.808 / 0.88", "-")],
         "extra_notes": "",
         "cpu": ("2.33", "3.07"),
-        "limits": "- **Natural conversations.** The tiny is exact on few natural business conversations "
-                  "(3 of 212); it finds about half their facts and many of its facts there are wrong. "
-                  "Use a larger model for conversational memory.\n"
-                  "- **Speaker facts** skip the verifier (`ver_speakers`), so they carry v7.1-style "
+        "limits": "- **Natural conversations.** The tiny is exact on 3 of 212 natural business "
+                  "conversations; it finds about half their facts, and many of the facts it returns there "
+                  "are wrong. For conversational memory, use a larger v8 model.\n"
+                  "- **Speaker facts** skip the verifier (`ver_speakers`), so they have v7.1-style "
                   "precision.\n",
     },
     "ettin-32m": {
         "size": "small", "repo": "kniv-v8-small-en", "run": "ettin-32m-v8f2t", "verifier": "ettin-32m-v8f2t-ver3biz",
         "about": STUDENT_ABOUT.replace("{size}", "small"),
-        "changes": "- **Fewer false facts.** On held-out short texts, 14 points more precise at v7.1 small's "
-                   "recall, with 244 fewer false facts per 100 texts.\n"
-                   "- **New relations.** CoNLL04 0.217 -> 0.419 with gold entities.\n"
-                   "- **Business conversations.** Exact on 198 of 400 templated (v7.1: 77) and 34 of 212 "
-                   "natural conversations (v7.1: 4).\n"
-                   "- **Schema-free facts** and the **fact verifier** (above).",
+        "changes": "- 14 points more precise on held-out short texts at v7.1 small's recall, with 244 fewer "
+                   "false facts per 100 texts.\n"
+                   "- Stronger on new relations: CoNLL04 0.217 -> 0.419 with gold entities.\n"
+                   "- Exact on 198 of 400 templated (v7.1: 77) and 34 of 212 natural business "
+                   "conversations (v7.1: 4).\n"
+                   "- New outputs: schema-free facts and the fact verifier (above).",
         "qs_conv": QS_CONV, "qs_halleck": QS_HALLECK, "qs_open": [OPEN_JOIN],
         "threshold": "0.6", "veto": "0.0", "veto_text": VETO_OFF, "speakers": "verifier", "speakers_text": SPEAK_VER,
         "int8_text": int8_text("97.1%", "0.68%", "0.2"),
@@ -130,21 +130,22 @@ MODELS: dict[str, dict] = {
             ("CrossNER, entity types (mean F1 of 4 domains)", "0.410", "0.410"),
             ("Few-NERD, entity types (F1)", "0.461", "0.461"),
             ("Schema-free facts: precision / true facts per text", "0.742 / 1.12", "-")],
-        "extra_notes": " FewRel is slightly under v7.1 (0.5 to 1.7 points).",
+        "extra_notes": "",
         "cpu": ("3.53", "3.50"),
         "limits": "- **Document relations.** On Re-DocRED it is level with v7.1 small with gold entities "
-                  "and 0.7 [0.1, 1.4] points under end to end (95% paired interval).\n",
+                  "and 0.7 [0.1, 1.4] points under end to end (95% paired interval).\n"
+                  "- **FewRel zero-shot** is 0.5 to 1.7 points under v7.1 small.\n",
     },
     "ettin-68m": {
         "size": "medium", "repo": "kniv-v8-medium-en", "run": "ettin-68m-v8f3t", "verifier": "ettin-68m-v8f3t-ver3biz",
         "about": STUDENT_ABOUT.replace("{size}", "medium"),
-        "changes": "- **Fewer false facts.** On held-out short texts, 16 points more precise at v7.1 medium's "
-                   "recall, with 345 fewer false facts per 100 texts.\n"
-                   "- **New relations.** CoNLL04 0.136 -> 0.389 with gold entities; FewRel zero-shot "
+        "changes": "- 16 points more precise on held-out short texts at v7.1 medium's recall, with 345 fewer "
+                   "false facts per 100 texts.\n"
+                   "- Stronger on new relations: CoNLL04 0.136 -> 0.389 with gold entities; FewRel zero-shot "
                    "0.749 -> 0.785 (5-way).\n"
-                   "- **Business conversations.** Exact on 162 of 400 templated (v7.1: 65) and 47 of 212 "
-                   "natural conversations (v7.1: 8).\n"
-                   "- **Schema-free facts** and the **fact verifier** (above).",
+                   "- Exact on 162 of 400 templated (v7.1: 65) and 47 of 212 natural business "
+                   "conversations (v7.1: 8).\n"
+                   "- New outputs: schema-free facts and the fact verifier (above).",
         "qs_conv": QS_CONV, "qs_halleck": QS_HALLECK, "qs_open": [OPEN_JOIN],
         "threshold": "0.6", "veto": "0.0", "veto_text": VETO_OFF, "speakers": "verifier", "speakers_text": SPEAK_VER,
         "int8_text": int8_text("97.2%", "0.11%", "0.2"),
@@ -160,24 +161,25 @@ MODELS: dict[str, dict] = {
             ("CrossNER, entity types (mean F1 of 4 domains)", "0.453", "0.452"),
             ("Few-NERD, entity types (F1)", "0.462", "0.478"),
             ("Schema-free facts: precision / true facts per text", "0.767 / 1.13", "-")],
-        "extra_notes": " v8 learns a prior over entity types where v7.1 used a flat one: typing against your own "
-                       "entity types is 1.6 points lower on Few-NERD and level on CrossNER.",
+        "extra_notes": "",
         "cpu": ("4.89", "4.39"),
         "limits": "- **Document relations.** On Re-DocRED it is 0.6 [0.2, 1.0] / 1.0 [0.5, 1.5] points under v7.1 medium "
-                  "(gold / predicted entities, 95% paired intervals); use v7.1 where long-document "
-                  "relations matter most.\n"
-                  "- **Entity types you name** are 1.6 points under v7.1 on Few-NERD (above).\n",
+                  "(gold / predicted entities, 95% paired intervals). Where long-document relations "
+                  "matter most, use v7.1.\n"
+                  "- **Entity types you name.** v8 learns a prior over entity types where v7.1 used a flat "
+                  "one, so typing against your own entity types is 1.6 points under v7.1 on Few-NERD and "
+                  "level on CrossNER.\n",
     },
     "modernbert-base": {
         "size": "large", "repo": "kniv-v8-large-en", "run": "modernbert-base-v8f3t", "verifier": "modernbert-base-v8f3t-ver3biz",
         "about": STUDENT_ABOUT.replace("{size}", "large"),
-        "changes": "- **Fewer false facts.** On held-out short texts, 17 points more precise at v7.1 large's "
-                   "recall, with 204 fewer false facts per 100 texts.\n"
-                   "- **New relations.** CoNLL04 0.265 -> 0.429 with gold entities; FewRel zero-shot "
+        "changes": "- 17 points more precise on held-out short texts at v7.1 large's recall, with 204 fewer "
+                   "false facts per 100 texts.\n"
+                   "- Stronger on new relations: CoNLL04 0.265 -> 0.429 with gold entities; FewRel zero-shot "
                    "0.798 -> 0.852 (5-way).\n"
-                   "- **Business conversations.** Exact on 231 of 400 templated (v7.1: 48) and 96 of 212 "
-                   "natural conversations (v7.1: 5).\n"
-                   "- **Schema-free facts** and the **fact verifier** (above).",
+                   "- Exact on 231 of 400 templated (v7.1: 48) and 96 of 212 natural business "
+                   "conversations (v7.1: 5).\n"
+                   "- New outputs: schema-free facts and the fact verifier (above).",
         "qs_conv": QS_CONV, "qs_halleck": QS_HALLECK, "qs_open": [OPEN_JOIN, OPEN_WAS + "    (verifier 0.22, just above the 0.2 threshold)"],
         "threshold": "0.6", "veto": "0.0", "veto_text": VETO_OFF, "speakers": "verifier", "speakers_text": SPEAK_VER,
         "int8_text": int8_text("97.6%", "0.11%", "0.2"),
@@ -193,26 +195,27 @@ MODELS: dict[str, dict] = {
             ("CrossNER, entity types (mean F1 of 4 domains)", "0.496", "0.503"),
             ("Few-NERD, entity types (F1)", "0.467", "0.489"),
             ("Schema-free facts: precision / true facts per text", "0.770 / 1.68", "-")],
-        "extra_notes": " v8 learns a prior over entity types where v7.1 used a flat one: typing against your own "
-                       "entity types is 2.2 points lower on Few-NERD and level on CrossNER.",
+        "extra_notes": "",
         "cpu": ("4.84", "4.02"),
         "limits": "- **Document relations.** On Re-DocRED it is 1.2 [0.7, 1.6] points under v7.1 large with gold "
-                  "entities (95% paired interval) and level end to end; use v7.1 where long-document "
-                  "relations matter most.\n"
-                  "- **Entity types you name** are 2.2 points under v7.1 on Few-NERD (above).\n",
+                  "entities (95% paired interval) and level end to end. Where long-document relations "
+                  "matter most, use v7.1.\n"
+                  "- **Entity types you name.** v8 learns a prior over entity types where v7.1 used a flat "
+                  "one, so typing against your own entity types is 2.2 points under v7.1 on Few-NERD and "
+                  "level on CrossNER.\n",
     },
     "ultrabert-380m": {
         "size": "xlarge-u", "repo": "kniv-v8-xlarge-u-en", "run": "ultrabert-380m-v8p3-d123",
         "verifier": "ultrabert-380m-v8p3-d123-ver3g",
-        "about": "The xlarge-u model is one of the two v8 teachers. It is the better of the two on new "
-                 "entity types and on FewRel, with longer windows than xlarge-d (1,024 subwords).",
-        "changes": "- **Fewer false facts.** On held-out short texts, 17 points more precise at v7.1 "
-                   "xlarge-u's recall, with 91 fewer false facts per 100 texts.\n"
-                   "- **New relations.** CoNLL04 0.456 -> 0.518 with gold entities; FewRel zero-shot "
+        "about": "The xlarge-u model is one of the two v8 teachers. Of the two it is the stronger on new "
+                 "entity types and on FewRel, and it reads longer windows than xlarge-d (1,024 subwords).",
+        "changes": "- 17 points more precise on held-out short texts at v7.1 xlarge-u's recall, with 91 "
+                   "fewer false facts per 100 texts.\n"
+                   "- Stronger on new relations: CoNLL04 0.456 -> 0.518 with gold entities; FewRel zero-shot "
                    "0.729 / 0.675 / 0.550 -> 0.747 / 0.772 / 0.645 (5 / 10 / 15-way).\n"
-                   "- **Entity types.** CrossNER 0.574 -> 0.593 (v7.1 in the same protocol).\n"
-                   "- **Business conversations.** Exact on 229 of 400 templated conversations (v7.1: 117).\n"
-                   "- **Schema-free facts** and the **fact verifier** (above).",
+                   "- Better entity typing: CrossNER 0.574 -> 0.593 (v7.1 in the same protocol).\n"
+                   "- Exact on 229 of 400 templated business conversations (v7.1: 117).\n"
+                   "- New outputs: schema-free facts and the fact verifier (above).",
         "qs_conv": QS_CONV, "qs_halleck": QS_HALLECK, "qs_open": [OPEN_JOIN],
         "threshold": "0.6", "veto": "0.0001", "veto_text": VETO_ON, "speakers": "verifier", "speakers_text": SPEAK_VER,
         "int8_text": int8_text("97.0%", "0.34%", "0.3"),
@@ -230,35 +233,36 @@ MODELS: dict[str, dict] = {
             ("Schema-free facts: precision / true facts per text", "0.777 / 1.36", "-")],
         "extra_notes": " The v7.1 column for CrossNER and Few-NERD is v7.1 measured again in this "
                        "protocol, so it differs slightly from v7.1's card. FewRel varies widely between "
-                       "samplings of the classes (5-way: 0.747 +- 0.175 over 5 seeds), so its 5- and 10-way "
+                       "samplings of the classes (5-way: 0.747 +- 0.175 over 5 seeds); its 5- and 10-way "
                        "values are close within that spread.",
         "cpu": ("3.78", "5.65"),
-        "limits": "- **Precision in conversations.** It finds more of a conversation's facts than v7.1 "
-                  "but adds wrong ones: precision on templated business conversations is 0.572 (v7.1 "
-                  "0.757). Raise `ver_threshold` where precision matters more.\n"
+        "limits": "- **Precision in conversations.** It trades precision for recall: it finds more of a "
+                  "conversation's facts than v7.1 and also returns more wrong ones. Precision on templated "
+                  "business conversations is 0.572 (v7.1 0.757). Where precision matters more, raise "
+                  "`ver_threshold`.\n"
                   "- **Document relations.** On Re-DocRED it is 0.6 [0.1, 1.0] / 0.8 [0.2, 1.3] points under "
                   "v7.1 xlarge-u (gold / predicted entities, 95% paired intervals).\n",
     },
     "deberta-v3-large": {
         "size": "xlarge-d", "repo": "kniv-v8-xlarge-d-en", "run": "deberta-v3-large-v8p3-d123t-span",
         "verifier": "deberta-v3-large-v8p3-d123-ver3g",
-        "about": "The xlarge-d model is one of the two v8 teachers and the v8 model exact on the most "
-                 "templated business conversations (266 of 400).",
-        "changes": "- **Fewer false facts.** On held-out short texts, 24 points more precise at v7.1 "
-                   "xlarge-d's recall, with 154 fewer false facts per 100 texts.\n"
-                   "- **New relations.** CoNLL04 0.429 -> 0.534 with gold entities, 0.330 -> 0.411 end to end.\n"
-                   "- **Business conversations.** Exact on 266 of 400 templated (v7.1: 143) and 42 of 212 "
-                   "natural conversations (v7.1: 9).\n"
-                   "- **Schema-free facts** and the **fact verifier** (above).\n"
-                   "- **Entity types are weaker** than v7.1 (below).",
+        "about": "The xlarge-d model is one of the two v8 teachers. It is exact on more templated business "
+                 "conversations than any other v8 model: 266 of 400.",
+        "changes": "- 24 points more precise on held-out short texts at v7.1 xlarge-d's recall, with 154 "
+                   "fewer false facts per 100 texts.\n"
+                   "- Stronger on new relations: CoNLL04 0.429 -> 0.534 with gold entities, 0.330 -> 0.411 "
+                   "end to end.\n"
+                   "- Exact on 266 of 400 templated (v7.1: 143) and 42 of 212 natural business "
+                   "conversations (v7.1: 9).\n"
+                   "- New outputs: schema-free facts and the fact verifier (above).",
         "qs_conv": ["user employer Siemens positive asserted", "user lives in Berlin positive asserted"],
         "qs_halleck": QS_HALLECK[:3],
         "qs_open": ["January 16 , 1815 | – | January 9 , 1872 positive -> date of death    (a parse error: "
                     "the two dates read as a statement)", OPEN_JOIN, OPEN_WAS],
         "threshold": "0.6", "veto": "0.05", "veto_text": VETO_ON, "speakers": "verifier", "speakers_text": SPEAK_VER,
         "int8_text": int8_text("98.5%", "0.34%", "0.1"),
-        "route_text": " Relations outside the ones the model was trained on are scored by a second "
-                      "relation head, kept for them because it reads new relations better.",
+        "route_text": " A second relation head scores relations outside the ones the model was "
+                      "trained on, because it reads new relations better.",
         "rows": ling("deberta-v3-large") + facts_rows("0.615", "+24.1 [+20.2, +27.9]", "0.374",
                                                       "104", "-154 [-189, -122]", "258") + [
             ("Business conversations, templated: exact / precision / recall", "**266** / 400, 0.845 / 0.798",
@@ -275,9 +279,9 @@ MODELS: dict[str, dict] = {
                        "protocol, so it differs from v7.1's card. Re-DocRED is read from the relation margin; "
                        "with the shipped veto it is 0.741 with gold entities.",
         "cpu": ("3.46", "1.96"),
-        "limits": "- **Entity types you name.** Typing against your own entity types is weaker than "
-                  "v7.1's: Few-NERD -3.2 points, CrossNER -1.9 (paired, same items). Where typed "
-                  "entities matter more than facts, compare with v7.1 or use xlarge-u.\n",
+        "limits": "- **Entity types you name.** Typing against your own entity types is below v7.1: "
+                  "Few-NERD -3.2 points, CrossNER -1.9 (paired, same items). Where typed entities matter "
+                  "more than facts, use xlarge-u or compare with v7.1.\n",
     },
 }
 
@@ -324,8 +328,9 @@ tags:
 
 # kniv v8 {size} ({base_short})
 
-One English encoder that gives a full linguistic analysis and extracts
-knowledge against a schema you supply at inference time, or without one.
+One English encoder for full linguistic analysis and knowledge extraction.
+Name your entity types and relations at inference time, or give none and get
+schema-free facts.
 
 - **Linguistic layer:** part of speech, morphology, lemmas, named entities,
   dependency trees, semantic roles, dialogue act and sentiment per sentence,
@@ -334,12 +339,13 @@ knowledge against a schema you supply at inference time, or without one.
   relations you name (a name plus an optional description), and for every
   fact its polarity, modality, holder and time. In a conversation each
   speaker is an entity, so "I live in Berlin" yields `(user, lives in, Berlin)`.
-- **Fact verifier (new in v8):** a second reading of every candidate fact in
-  its context, which decides whether the text states it and sets its
-  polarity and modality.
+- **Fact verifier (new in v8):** reads every candidate fact again in its
+  context, decides whether the text states it, and sets its polarity and
+  modality.
 - **Schema-free facts (new in v8):** (subject, predicate, object) facts
-  decoded from the linguistic layer when you give no relation schema, kept
-  by the verifier and mapped to the nearest known relation.
+  decoded from the linguistic layer, with no relation schema needed. The
+  verifier keeps the ones the text states, and each maps to the nearest
+  known relation.
 
 {about}
 
@@ -356,7 +362,7 @@ model of the same size:
 The tagging, parsing, NER, semantic-role, dialogue-act and coreference
 outputs are those of v7.1.2. v7 stays available at
 [{v7repo}](https://huggingface.co/{org}/{v7repo}); v8 uses the same
-`kniv_v7` package interface, with new output fields (below).
+`kniv_v7` package interface and adds new output fields (below).
 
 ## Model details
 
@@ -468,7 +474,7 @@ entities get six coarse types (PER, ORG, LOC, TIME, NUM, MISC).
 ### Settings
 
 The verifier's settings are in `calibration.json` under `"verifier"` and can
-be changed on the `Kniv` object at run time (the [guide](GUIDE.md) says when to change them):
+be changed on the `Kniv` object at run time. The [guide](GUIDE.md) says when to change them.
 
 | setting | value | effect |
 |---|---|---|
@@ -478,8 +484,8 @@ be changed on the `Kniv` object at run time (the [guide](GUIDE.md) says when to 
 | `ver_speakers` | `{speakers}` | {speakers_text} |
 
 Lower `ver_threshold` for recall, raise it for precision. `Kniv(path,
-verifier=False)` turns the verifier off and gives v7.1-style decisions from
-the relation margin alone, at v7.1's speed.
+verifier=False)` turns the verifier off: decisions come from the relation
+margin alone, as in v7.1, at v7.1's speed.
 
 ### Variants
 
@@ -546,28 +552,28 @@ CPU time against v7.1 of the same size (INT8, the same machine):
 | 100 short texts | {cpu_short}x |
 | one 500-word window | {cpu_long}x |
 
-Most of the added time is the verifier pass. `Kniv(path, verifier=False)`
-runs at v7.1's speed with v7.1-style decisions.
+The verifier pass accounts for most of the added time. Where speed matters
+more than precision, `Kniv(path, verifier=False)` runs at v7.1's speed.
 
 ## Bias, risks and limitations
 
-The [guide](GUIDE.md) covers the verifier's settings, when to change them,
-and known failure modes with workarounds.
+The [guide](GUIDE.md) covers the verifier's settings and the known failure
+modes and their workarounds.
 
 - **Coverage.** People, places and organisations from well-covered regions
   are recognised and related more reliably than others.
 - **Privacy.** The model extracts facts about people, speakers included.
   Store and use them with the consent and data-protection care that implies.
-- **Facts are candidates.** Treat each fact as a candidate with a confidence
-  (`verifier`, `margin`), not as verified truth. Keep a human in the loop
-  where facts about people drive decisions.
-{limits}- **Schema-free facts** come from rules over the parse and roles; they
-  miss facts the parse gets wrong, and their predicates are the text's own
-  words (mapped to the nearest known relation, which can be wrong).
+- **Facts are candidates.** Each fact carries its confidence (`verifier`,
+  `margin`). Treat it as a candidate, not verified truth, and keep a human in
+  the loop where facts about people drive decisions.
+{limits}- **Schema-free facts** come from rules over the parse and roles, so they
+  miss facts the parse gets wrong. Their predicates are the text's own
+  words, and the nearest known relation they map to is not always the
+  right one; check `nearest_relation` before relying on it.
 - **Entity grouping** is rule-based. Partial names ("Obama" / "Barack
   Obama") are not merged.
-- **Per-window facts.** Facts are per window; nothing is linked across
-  windows or documents.
+- **Per-window facts.** Facts are not linked across windows or documents.
 - **Long windows.** Text past {window} subwords in a window is not analysed.
 - **English only.**
 
