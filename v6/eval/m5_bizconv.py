@@ -204,8 +204,9 @@ def build() -> int:
 
 def _load_kniv(d: Path):
     name = "kniv_m5_" + str(abs(hash(str(d))))
-    spec = importlib.util.spec_from_file_location(name, d / "kniv_v7" / "__init__.py",
-                                                  submodule_search_locations=[str(d / "kniv_v7")])
+    pkg = next(d / n for n in ("kniv_v8", "kniv_v7") if (d / n).exists())      # the folder's own runtime
+    spec = importlib.util.spec_from_file_location(name, pkg / "__init__.py",
+                                                  submodule_search_locations=[str(pkg)])
     mod = importlib.util.module_from_spec(spec)
     sys.modules[name] = mod
     spec.loader.exec_module(mod)

@@ -1,4 +1,4 @@
-"""kniv v7 quick start: a conversation and a paragraph, ONNX on CPU.
+"""kniv quick start: a conversation and a paragraph, ONNX on CPU.
 
     python kniv_v7/examples/quickstart.py <release directory>
 """

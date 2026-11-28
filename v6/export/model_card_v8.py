@@ -12,8 +12,10 @@ import argparse
 from pathlib import Path
 
 from .model_card import GITHUB, MODELS as V7, ORG
+from .runtime_package import SOURCE as V7_PACKAGE
 
-V8_DATE = "2026-11-27"
+V8_DATE = "2026-11-28"
+PACKAGE = "kniv_v8"      # the runtime package's name in a v8 release folder
 ORDER = ("tiny", "small", "medium", "large", "xlarge-d", "xlarge-u")
 ROLE = {"xlarge-d": "teacher", "xlarge-u": "teacher"}
 
@@ -55,10 +57,6 @@ VETO_ON = ("for the 96 common relations the model was trained on (place of birth
 SCOPE_ALL = ("the verifier decides every relation you name, reading your description for the ones it was not "
              "trained on. `trained`: it decides only the relations it was trained on and {rest} decides the "
              "others; `conversation`: every relation in a conversation, the trained ones elsewhere")
-NEW_RELATIONS = ("- **Relations it never trained on.** For a relation outside its training the verifier keeps "
-                 "few wrong facts and also finds few of the true ones: on 95 such relations with the entities "
-                 "given, precision is {p} and recall {r}. Lower `ver_threshold` for recall, or set "
-                 "`ver_scope` to `trained` for {rest_gives}.\n")
 
 
 def int8_text(shared: str, flips: str, gold: str) -> str:
@@ -97,7 +95,7 @@ MODELS: dict[str, dict] = {
         "int8_text": int8_text("96.3%", "0.45%", "0.2"),
         "rows": ling("ettin-17m") + facts_rows("0.403", "+18.2 [+14.8, +21.4]", "0.221",
                                                "220", "-308 [-378, -243]", "528") + [
-            ("Business conversations, templated: exact / precision / recall", "**147** / 400, 0.709 / 0.496",
+            ("Business conversations, templated: exact / precision / recall", "**147** / 400, 0.723 / 0.496",
              "22 / 400, 0.862 / 0.096"),
             ("Business conversations, natural: exact / precision / recall", "3 / 212, 0.151 / 0.468",
              "4 / 212, 0.303 / 0.173"),
@@ -218,24 +216,26 @@ MODELS: dict[str, dict] = {
         "verifier": "ultrabert-380m-v8p3-d123-ver3g",
         "about": "The xlarge-u model is one of the two v8 teachers. Of the two it is the stronger on new "
                  "entity types and on FewRel, and it reads longer windows than xlarge-d (1,024 subwords).",
-        "changes": "- 17 points more precise on held-out short texts at v7.1 xlarge-u's recall, with 91 "
+        "changes": "- 17 points more precise on held-out short texts at v7.1 xlarge-u's recall, with 89 "
                    "fewer false facts per 100 texts.\n"
-                   "- Stronger on new relations: CoNLL04 0.456 -> 0.518 with gold entities; FewRel zero-shot "
+                   "- Stronger on new relations: CoNLL04 0.456 -> 0.519 with gold entities; FewRel zero-shot "
                    "0.729 / 0.675 / 0.550 -> 0.747 / 0.772 / 0.645 (5 / 10 / 15-way).\n"
                    "- Better entity typing: CrossNER 0.574 -> 0.593 (v7.1 in the same protocol).\n"
-                   "- Exact on 229 of 400 templated business conversations (v7.1: 117).\n"
+                   "- Exact on 317 of 400 templated (v7.1: 121) and 45 of 212 natural business conversations "
+                   "(v7.1: 19).\n"
                    "- New outputs: schema-free facts and the fact verifier (above).",
         "qs_conv": QS_CONV, "qs_halleck": QS_HALLECK, "qs_open": [OPEN_JOIN],
         "threshold": "0.6", "veto": "0.0001", "veto_text": VETO_ON, "speakers": "verifier", "speakers_text": SPEAK_VER,
+        "scope": "all", "scope_text": SCOPE_ALL.format(rest="the relation margin"),
         "int8_text": int8_text("97.0%", "0.34%", "0.3"),
-        "rows": ling("ultrabert-380m") + facts_rows("0.566", "+17.0 [+11.9, +22.0]", "0.396",
-                                                    "126", "-91 [-134, -54]", "216") + [
-            ("Business conversations, templated: exact / precision / recall", "**229** / 400, 0.572 / 0.827",
-             "117 / 400, 0.757 / 0.563"),
-            ("Business conversations, natural: exact / precision / recall", "27 / 212, 0.367 / 0.803",
+        "rows": ling("ultrabert-380m") + facts_rows("0.565", "+16.8 [+11.7, +21.9]", "0.396",
+                                                    "127", "-89 [-132, -52]", "216") + [
+            ("Business conversations, templated: exact / precision / recall", "**317** / 400, **0.956 / 0.879**",
+             "121 / 400, 0.798 / 0.563"),
+            ("Business conversations, natural: exact / precision / recall", "**45** / 212, **0.526 / 0.877**",
              "19 / 212, 0.418 / 0.400"),
-            ("CoNLL04 relations, gold / predicted entities (F1)", "**0.518** / 0.320", "0.456 / 0.283"),
-            ("Re-DocRED, gold / predicted entities (F1)", "0.722 / 0.608", "0.728 / 0.616"),
+            ("CoNLL04 relations, gold / predicted entities (F1)", "**0.519 / 0.351**", "0.456 / 0.283"),
+            ("Re-DocRED, gold / predicted entities (F1)", "0.726 / 0.611", "0.728 / 0.616"),
             ("FewRel zero-shot, 5 / 10 / 15-way (macro F1)", "0.747 / **0.772 / 0.645**", "0.729 / 0.675 / 0.550"),
             ("CrossNER, entity types (mean F1 of 4 domains)", "**0.593**", "0.574"),
             ("Few-NERD, entity types (F1)", "0.524", "0.529"),
@@ -244,53 +244,63 @@ MODELS: dict[str, dict] = {
                        "protocol, so it differs slightly from v7.1's card. FewRel varies widely between "
                        "samplings of the classes (5-way: 0.747 +- 0.175 over 5 seeds); its 5- and 10-way "
                        "values are close within that spread.",
-        "cpu": ("3.78", "5.65"),
-        "limits": "- **Precision in conversations.** It trades precision for recall: it finds more of a "
-                  "conversation's facts than v7.1 and also returns more wrong ones. Precision on templated "
-                  "business conversations is 0.572 (v7.1 0.757). Where precision matters more, raise "
-                  "`ver_threshold`.\n"
-                  "- **Document relations.** On Re-DocRED it is 0.6 [0.1, 1.0] / 0.8 [0.2, 1.3] points under "
-                  "v7.1 xlarge-u (gold / predicted entities, 95% paired intervals).\n",
+        "cpu": ("3.80", "5.66"),
+        "limits": "- **Relations it never trained on.** For a relation outside its training the verifier "
+                  "keeps few wrong facts and also finds few of the true ones: on 95 such relations with the "
+                  "entities given, precision is 0.78 and recall 0.11. Lower `ver_threshold` for recall (at 0.5: "
+                  "0.73 / 0.14), or set `ver_scope` to `trained` for the relation margin's reading there "
+                  "(0.34 / 0.16).\n"
+                  "- **Hedged statements about a new relation.** For a relation outside its training the "
+                  "verifier's probability also depends on which other candidate facts it reads in the same "
+                  "pass, and a hedged statement (\"I might move to Tallinn\") can fall just under "
+                  "`ver_threshold`: of 20 such templated conversations it keeps the hypothetical fact in 7.\n",
     },
     "deberta-v3-large": {
         "size": "xlarge-d", "repo": "kniv-v8-xlarge-d-en", "run": "deberta-v3-large-v8p3-d123t-span",
         "verifier": "deberta-v3-large-v8p3-d123-ver3g",
         "about": "The xlarge-d model is one of the two v8 teachers. It is exact on more templated business "
-                 "conversations than any other v8 model: 266 of 400.",
+                 "conversations than any other v8 model: 343 of 400.",
         "changes": "- 24 points more precise on held-out short texts at v7.1 xlarge-d's recall, with 154 "
                    "fewer false facts per 100 texts.\n"
-                   "- Stronger on new relations: CoNLL04 0.429 -> 0.534 with gold entities, 0.330 -> 0.411 "
+                   "- Stronger on new relations: CoNLL04 0.429 -> 0.525 with gold entities, 0.330 -> 0.407 "
                    "end to end.\n"
-                   "- Exact on 266 of 400 templated (v7.1: 143) and 42 of 212 natural business "
+                   "- Exact on 343 of 400 templated (v7.1: 146) and 67 of 212 natural business "
                    "conversations (v7.1: 9).\n"
                    "- New outputs: schema-free facts and the fact verifier (above).",
-        "qs_conv": ["user employer Siemens positive asserted", "user lives in Berlin positive asserted"],
+        "qs_conv": QS_CONV,
         "qs_halleck": QS_HALLECK[:3],
         "qs_open": ["January 16 , 1815 | – | January 9 , 1872 positive -> date of death    (a parse error: "
                     "the two dates read as a statement)", OPEN_JOIN, OPEN_WAS],
         "threshold": "0.6", "veto": "0.05", "veto_text": VETO_ON, "speakers": "verifier", "speakers_text": SPEAK_VER,
+        "scope": "all", "scope_text": SCOPE_ALL.format(rest="a second relation head"),
         "int8_text": int8_text("98.5%", "0.34%", "0.1"),
-        "route_text": " A second relation head scores relations outside the ones the model was "
-                      "trained on, because it reads new relations better.",
+        "route_text": " With `ver_scope` set to `trained`, a second relation head scores relations outside "
+                      "the ones the model was trained on. A second type-label path, v7.1's, names the type "
+                      "of each entity the model keeps.",
         "rows": ling("deberta-v3-large") + facts_rows("0.615", "+24.1 [+20.2, +27.9]", "0.374",
                                                       "104", "-154 [-189, -122]", "258") + [
-            ("Business conversations, templated: exact / precision / recall", "**266** / 400, 0.845 / 0.798",
-             "143 / 400, 0.704 / 0.502"),
-            ("Business conversations, natural: exact / precision / recall", "**42** / 212, 0.486 / 0.703",
+            ("Business conversations, templated: exact / precision / recall", "**343** / 400, **0.946 / 0.912**",
+             "146 / 400, 0.744 / 0.502"),
+            ("Business conversations, natural: exact / precision / recall", "**67** / 212, **0.529 / 0.916**",
              "9 / 212, 0.338 / 0.327"),
-            ("CoNLL04 relations, gold / predicted entities (F1)", "**0.534 / 0.411**", "0.429 / 0.330"),
+            ("CoNLL04 relations, gold / predicted entities (F1)", "**0.525 / 0.407**", "0.429 / 0.330"),
             ("Re-DocRED, gold / predicted entities (F1)", "0.736 / 0.624", "0.733 / 0.627"),
             ("FewRel zero-shot, 5 / 10 / 15-way (macro F1)", "0.713 / 0.621 / 0.608", "0.731 / 0.620 / 0.602"),
-            ("CrossNER, entity types (mean F1 of 4 domains)", "0.487", "**0.506**"),
-            ("Few-NERD, entity types (F1)", "0.447", "**0.479**"),
+            ("CrossNER, entity types (mean F1 of 4 domains)", "0.495", "**0.506**"),
+            ("Few-NERD, entity types (F1)", "0.453", "**0.479**"),
             ("Schema-free facts: precision / true facts per text", "0.809 / 1.86", "-")],
+        "pt_note": " So are this model's second relation head and second type-label path.",
         "extra_notes": " The v7.1 column for CrossNER and Few-NERD is v7.1 measured again in this "
                        "protocol, so it differs from v7.1's card. Re-DocRED is read from the relation margin; "
                        "with the shipped veto it is 0.741 with gold entities.",
-        "cpu": ("3.46", "1.96"),
+        "cpu": ("3.55", "2.03"),
         "limits": "- **Entity types you name.** Typing against your own entity types is below v7.1: "
-                  "Few-NERD -3.2 points, CrossNER -1.9 (paired, same items). Where typed entities matter "
-                  "more than facts, use xlarge-u or compare with v7.1.\n",
+                  "Few-NERD -2.6 points, CrossNER -1.0 (paired, same items). Where typed entities matter "
+                  "more than facts, use xlarge-u or compare with v7.1.\n"
+                  "- **Relations it never trained on.** For a relation outside its training the verifier "
+                  "keeps few wrong facts and also finds few of the true ones: on 95 such relations with the "
+                  "entities given, precision is 0.92 and recall 0.17. Lower `ver_threshold` for recall (at 0.5: "
+                  "0.90 / 0.18).\n",
     },
 }
 
@@ -370,8 +380,12 @@ model of the same size:
 
 The tagging, parsing, NER, semantic-role, dialogue-act and coreference
 outputs are those of v7.1.2. v7 stays available at
-[{v7repo}](https://huggingface.co/{org}/{v7repo}); v8 uses the same
-`kniv_v7` package interface and adds new output fields (below).
+[{v7repo}](https://huggingface.co/{org}/{v7repo}).
+
+**Upgrading from v7.1.** Change the repository name and the import: v8's
+package is `{pkg}` (v7's is `kniv_v7`). The interface is the same, with new
+output fields (below). `kniv_v7` does not run v8 models: it would skip the
+verifier. The two packages can be loaded in one process.
 
 ## Model details
 
@@ -401,7 +415,7 @@ agent memory, knowledge graphs, search and document analytics.
 ## Installation
 
 Everything needed to run the model is in this repository: the ONNX graphs,
-the tokenizer, the settings, and the `kniv_v7` Python package that turns text
+the tokenizer, the settings, and the `{pkg}` Python package that turns text
 into results. Download the repository and put it on your Python path.
 
 ```bash
@@ -412,9 +426,9 @@ pip install onnxruntime tokenizers numpy huggingface_hub
 import sys
 from huggingface_hub import snapshot_download
 
-path = snapshot_download("{org}/{repo}")    # includes kniv_v7/
+path = snapshot_download("{org}/{repo}")    # includes {pkg}/
 sys.path.insert(0, path)
-from kniv_v7 import Kniv
+from {pkg} import Kniv
 ```
 
 ## Quick start
@@ -508,8 +522,9 @@ margin alone, as in v7.1, at v7.1's speed.
 
 ### PyTorch
 
-`model.pt` holds the PyTorch weights. They are used through the model code in
-[kniv-nlp-models]({github}).
+`model.pt` holds the PyTorch weights of the encoder and its heads. They are
+used through the model code in [kniv-nlp-models]({github}). The fact verifier
+is in the ONNX graphs only.{pt_note}
 
 ## How it works
 
@@ -641,21 +656,22 @@ def write(model: str, out: Path) -> None:
     text = CARD.format(
         base=v7["base"], base_short=v7["base"].split("/")[-1], base_licence=v7["base_licence"],
         arch_tag=v7["arch_tag"], window=v7["window"], size=m["size"], repo=m["repo"],
-        v7repo=v7["repo"], run=m["run"], verifier=m["verifier"], org=ORG, github=GITHUB,
+        v7repo=v7["repo"], run=m["run"], verifier=m["verifier"], org=ORG, github=GITHUB, pkg=PACKAGE,
         v8_date=V8_DATE, about=m["about"].format(org=ORG), family=family(model),
         changes=m["changes"], qs_conv=_code(m["qs_conv"]), qs_halleck=_code(m["qs_halleck"]),
         qs_open=_code(m["qs_open"]), threshold=m["threshold"], veto=m["veto"],
         veto_text=m["veto_text"], speakers=m["speakers"], speakers_text=m["speakers_text"],
-        int8_text=m["int8_text"], route_text=m.get("route_text", ""),
+        int8_text=m["int8_text"], route_text=m.get("route_text", ""), pt_note=m.get("pt_note", ""),
         scope_row=f"| `ver_scope` | `{m['scope']}` | {m['scope_text']} |\n" if m.get("scope") else "",
         results_rows=results_rows(m), extra_notes=m.get("extra_notes", ""),
         cpu_short=m["cpu"][0], cpu_long=m["cpu"][1], limits=m["limits"])
     out.mkdir(parents=True, exist_ok=True)
     (out / "README.md").write_text(text)
-    # the guide: v8's section first, then v7's guide (outputs, runtime and failure modes unchanged)
+    # the guide: v8's section first, then v7's guide (outputs, interface and failure modes unchanged),
+    # its examples importing this release's package
     docs = Path(__file__).resolve().parents[2] / "docs"
     v7guide = (docs / "v7-strengths-and-workarounds.md").read_text().replace(
-        "(v7-stage-b.md)", f"({GITHUB}/blob/main/docs/v7-stage-b.md)")
+        "(v7-stage-b.md)", f"({GITHUB}/blob/main/docs/v7-stage-b.md)").replace(V7_PACKAGE, PACKAGE)
     (out / "GUIDE.md").write_text((docs / "v8-guide-verifier.md").read_text().rstrip() + "\n\n---\n\n" + v7guide)
 
 

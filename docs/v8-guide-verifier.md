@@ -5,8 +5,9 @@ layer and two new features: a **fact verifier**, which checks each candidate
 fact against its text, and **schema-free facts**, which capture statements
 outside your schema. This part of the guide covers both. The rest of the
 guide (from "kniv v7: strengths, weaknesses and workarounds" on) applies to
-v8 unchanged: the same outputs, the same `kniv_v7` package and the same
-failure modes, except those this part says the verifier fixes.
+v8 unchanged: the same outputs, the same interface and the same failure
+modes, except those this part says the verifier fixes. v8's package is
+`kniv_v8`; v7's is `kniv_v7`, and it does not run v8 models.
 
 ## The verifier
 

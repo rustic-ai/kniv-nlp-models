@@ -1,7 +1,7 @@
-"""kniv v7 inference: text (or conversation turns) to a full analysis.
+"""kniv inference: text (or conversation turns) to a full analysis.
 
     from kniv_v7 import Kniv
-    k = Kniv("path/to/kniv-v7-xlarge-u-en")                # ONNX, fp32
+    k = Kniv("path/to/release-directory")                  # ONNX, fp32
     out = k.analyse("Ada Lovelace was born in London in 1815.",
                     relations=[{"name": "place of birth", "description": "where the head was born"}])
 
@@ -12,7 +12,7 @@ and sentiment; coreference clusters; entities (six coarse types, or
 the caller's entity types) and facts against the caller's relations, each
 with polarity, modality, holder and time.
 
-The model runs as eight graphs (``onnx/``); this module is the host code
+The model runs as a set of graphs (``onnx/``); this module is the host code
 around them -- windows, subword maps, marker text, and every decoding step
 -- and needs only numpy, onnxruntime and tokenizers. ``backend`` swaps the
 graphs for another implementation of the same interface (the PyTorch
@@ -432,7 +432,7 @@ def trim_articles(tokens, sp, nodes):
 
 # ── the pipeline ─────────────────────────────────────────────────────
 class Kniv:
-    """A released kniv v7 model directory (``onnx/``, ``tokenizer.json``,
+    """A released kniv model directory (``onnx/``, ``tokenizer.json``,
     ``calibration.json``, ``label_bank.json``), or any ``backend`` with the
     same graphs."""
 
