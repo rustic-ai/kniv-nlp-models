@@ -39,12 +39,13 @@ class Verifier:
         self.budget, self.cap, self.max_pass = self.meta["budget"], self.meta["cap"], self.meta["max_pass"]
         self.trained = set(self.meta.get("trained", []))
         self.legend = self.meta.get("descriptions", {})
+        self.extra: dict = {}      # the caller's descriptions, for relations the legend has none for (scope beyond "trained")
 
     def _plain(self, text: str) -> list[int]:
         return self.tok.t.encode(text, add_special_tokens=False).ids
 
     def _desc(self, rel: str) -> str:
-        return self.legend.get(rel, "")
+        return self.legend.get(rel) or self.extra.get(rel, "")
 
     # ── inputs ──────────────────────────────────────────────────────
     def _markers(self, rec: dict, swap=None):

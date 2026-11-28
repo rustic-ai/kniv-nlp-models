@@ -52,6 +52,15 @@ VETO_ON = ("for the 96 common relations the model was trained on (place of birth
            "relation margin decides and the verifier vetoes only a fact below this probability")
 
 
+SCOPE_ALL = ("the verifier decides every relation you name, reading your description for the ones it was not "
+             "trained on. `trained`: it decides only the relations it was trained on and {rest} decides the "
+             "others; `conversation`: every relation in a conversation, the trained ones elsewhere")
+NEW_RELATIONS = ("- **Relations it never trained on.** For a relation outside its training the verifier keeps "
+                 "few wrong facts and also finds few of the true ones: on 95 such relations with the entities "
+                 "given, precision is {p} and recall {r}. Lower `ver_threshold` for recall, or set "
+                 "`ver_scope` to `trained` for {rest_gives}.\n")
+
+
 def int8_text(shared: str, flips: str, gold: str) -> str:
     return (f"`int8=True` loads block-wise 8-bit encoder passes and verifier, and tracks fp32 closely. "
             f"On held-out texts {shared} of facts are the same as fp32, the verifier's keep-or-drop "
@@ -482,7 +491,7 @@ be changed on the `Kniv` object at run time. The [guide](GUIDE.md) says when to 
 | `ver_veto` | {veto} | {veto_text} |
 | `open_threshold` | 0.2 | schema-free facts are kept at verifier probability ≥ this |
 | `ver_speakers` | `{speakers}` | {speakers_text} |
-
+{scope_row}
 Lower `ver_threshold` for recall, raise it for precision. `Kniv(path,
 verifier=False)` turns the verifier off: decisions come from the relation
 margin alone, as in v7.1, at v7.1's speed.
@@ -638,6 +647,7 @@ def write(model: str, out: Path) -> None:
         qs_open=_code(m["qs_open"]), threshold=m["threshold"], veto=m["veto"],
         veto_text=m["veto_text"], speakers=m["speakers"], speakers_text=m["speakers_text"],
         int8_text=m["int8_text"], route_text=m.get("route_text", ""),
+        scope_row=f"| `ver_scope` | `{m['scope']}` | {m['scope_text']} |\n" if m.get("scope") else "",
         results_rows=results_rows(m), extra_notes=m.get("extra_notes", ""),
         cpu_short=m["cpu"][0], cpu_long=m["cpu"][1], limits=m["limits"])
     out.mkdir(parents=True, exist_ok=True)

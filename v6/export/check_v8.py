@@ -23,13 +23,35 @@ def _key(nodes, f):
     return (nodes[f["head"]]["text"], f["relation"], nodes[f["tail"]]["text"])
 
 
-def items(n: int, conll04: int = 0) -> list[dict]:
+def conversations(n: int) -> list[dict]:
+    """The first windows of N conversations from each of M5 and M6 (evenly spaced): relations a teacher's
+    verifier was not trained on, said by speakers; the texts ``verifier.scope`` acts on."""
+    from ..eval import m5_bizconv as m5
+    from ..infer import Extractor
+    out = []
+    for tag, path in (("M5", m5.DATA), ("M6", m5.DATA6)):
+        its = json.loads(path.read_text())["items"]
+        for it in its[::max(len(its) // n, 1)][:n]:
+            ws = (Extractor.windows(it["text"]) if "text" in it else
+                  Extractor.windows(turns=[tuple(t) for t in it["turns"]]))     # some M5 items are prose
+            for j, w in enumerate(ws):
+                out.append({"id": f"{it['id']}#{j}", "set": tag, "tokens": w["tokens"],
+                            "sentence_spans": w["sentence_spans"], "speakers": w.get("sentence_speakers"),
+                            "types": it["entity_types"], "relations": it["relations"]})
+    return out
+
+
+def items(n: int, conll04: int = 0, m4: int = 0, conv: int = 0, m3_hand: bool = True) -> list[dict]:
     from ..eval import m3_negation as m3
     from ..eval.m1_precision import load_set
     out = [dict(it, set="M1") for it in load_set("short", n)]
     if conll04:         # four of CoNLL04's five relations are never-trained ones: the route's check
         out += [dict(it, set="C4") for it in load_set("conll04", conll04)]
-    for it in m3.load_hand():
+    if m4:              # business relations in prose, most of them outside the teachers' verifier lists
+        out += [dict(it, set="M4") for it in load_set("m4", m4)]
+    if conv:
+        out += conversations(conv)
+    for it in m3.load_hand() if m3_hand else []:
         out.append({"id": it["id"], "set": "M3", "tokens": it["tokens"].split() if isinstance(it["tokens"], str) else it["tokens"],
                     "sentence_spans": it["sentence_spans"], "speakers": it.get("sentence_speakers"),
                     "types": it["types"], "relations": it["relations"]})
@@ -51,6 +73,10 @@ def main() -> int:
                     "(text id, fact, PyTorch p, runtime p)")
     ap.add_argument("--conll04", type=int, default=0, help="also the first N CoNLL04 test texts (run with "
                     "KNIV_UNSEEN_FROM=<route run> so the PyTorch side routes as the release does)")
+    ap.add_argument("--m4", type=int, default=0, help="also the first N business-relation texts (M4)")
+    ap.add_argument("--conv", type=int, default=0, help="also N conversations from each of M5 and M6 (the margin "
+                    "path for relations the verifier does not decide, and verifier.scope)")
+    ap.add_argument("--no-m3", action="store_true", help="leave the M3 hand set out (a reading of the other sets alone)")
     a = ap.parse_args()
     from kniv_v7.runtime import Kniv
     from kniv_v7.open_facts import decode
@@ -63,7 +89,17 @@ def main() -> int:
     assert kn.verifier is not None, "release has no verifier"
     assert abs(ex.ver_veto - kn.ver_veto) < 1e-9, (ex.ver_veto, kn.ver_veto)
     assert ex.ver_speakers == kn.ver_speakers, (ex.ver_speakers, kn.ver_speakers)
-    its = items(a.n, a.conll04)
+    # the release's own setting for relations outside the verifier's list (the run's calibration may predate it)
+    ex.ver_scope = kn.ver_scope
+    # ... and its relation offsets, where the release was refitted after the run's calibration was written
+    moved = sorted(n for n in set(ex.rel_offsets) | set(kn.rel_offsets) if ex.rel_offsets.get(n) != kn.rel_offsets.get(n))
+    if moved:
+        print(f"relation offsets: {len(moved)} differ from the run's calibration; the release's are used")
+        ex.rel_offsets = dict(kn.rel_offsets)
+    assert abs(ex.unseen_offset - kn.unseen_offset) < 1e-9, (ex.unseen_offset, kn.unseen_offset)
+    assert abs(ex.ver_floor - kn.ver_floor) < 1e-9, (ex.ver_floor, kn.ver_floor)
+    print(f"scope {kn.ver_scope}, unseen_offset {kn.unseen_offset}")
+    its = items(a.n, a.conll04, a.m4, a.conv, not a.no_m3)
     tot = {"texts": 0, "ents_equal": 0, "facts_equal": 0, "facts_pt": 0, "facts_rt": 0, "shared": 0,
            "read_pt": 0, "read_rt": 0, "p_maxdiff": 0.0, "open_pt": 0, "open_rt": 0, "open_shared": 0}
     by_set: dict = {}

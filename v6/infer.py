@@ -163,6 +163,9 @@ class Extractor:
         # margin rule (the v8 tiny's verifier rejects first-person facts)
         self.ver_speakers = (_os.environ.get("KNIV_VER_SPEAKERS") or (cal.get("verifier") or {}).get("speakers")
                              or "verifier")
+        # which relations the verifier decides: "trained", "conversation" (every relation in a conversation) or
+        # "all" (the runtime's verifier.scope; KNIV_VER_SCOPE for a reading under another rule)
+        self.ver_scope = (_os.environ.get("KNIV_VER_SCOPE") or (cal.get("verifier") or {}).get("scope") or "trained")
         self.rd_names = rd
         # Plan r4 review step 2: drop a leading article ("the", "a", "an";
         # capitalised only at a sentence start) from every entity mention.
@@ -226,16 +229,17 @@ class Extractor:
                "speakers": w.get("sentence_speakers"), "participants": parts,
                "entities": [[tuple(int(x) for x in m) for m in ms] for ms in spans],
                "names": [n["text"] for n in nodes]}
+        bank = {**self.ver_bank, **getattr(self, "_ver_user", {})}
         if getattr(self, "ver_form", "v1") in ("v2", "v3"):
             rel = self.model.relation
             saved = {k: getattr(rel, k) for k in ("_ent", "_pair_in", "_pair", "_labels") if hasattr(rel, k)}
             try:
                 if self.ver_form == "v2":
                     from .train.verifier2 import score_window
-                    got = score_window(self.verifier, rec, cands, self.tok, self.ver_bank, self.ver_labels, self.device)
+                    got = score_window(self.verifier, rec, cands, self.tok, bank, self.ver_labels, self.device)
                 else:
                     from .train.verifier3 import score_window as score3
-                    got = score3(self.verifier, rec, cands, self.tok, self.ver_bank, self.device)
+                    got = score3(self.verifier, rec, cands, self.tok, bank, self.device)
             finally:
                 for k, v in saved.items():
                     setattr(rel, k, v)
@@ -393,6 +397,8 @@ class Extractor:
         if o is None or self.verifier is None or not self.ver_on:
             return self._relations_own(w, ents, relations, top)
         routed = [r for r in relations if r["name"] not in self.ver_trained and r["name"] not in self.rel_offsets]
+        if self._ver_wide(any(w.get("sentence_speakers") or [])):
+            routed = []
         if not routed:
             return self._relations_own(w, ents, relations, top)
         names = {r["name"] for r in routed}
@@ -405,6 +411,10 @@ class Extractor:
         n1, f1 = self._relations_own(w, ents, keep, top)
         assert [n.get("text") for n in n1] == [n.get("text") for n in n2]
         return n1, f1 + f2
+
+    def _ver_wide(self, conversation: bool) -> bool:
+        """Whether the verifier decides every relation of this window (``ver_scope``)."""
+        return self.ver_scope == "all" or (self.ver_scope == "conversation" and conversation)
 
     @torch.no_grad()
     def _relations_own(self, w: dict, ents: list[dict], relations: list[dict], top: int):
@@ -459,8 +469,9 @@ class Extractor:
         lg = o["relation"].float().cpu().numpy()
         facts = []
         ver = self.verifier is not None and self.ver_on
+        wide = ver and self._ver_wide(bool(parts))
         off = np.array([self.rel_offsets[r["name"]] if r["name"] in self.rel_offsets else
-                        -self.unseen_offset - (self.new_bar_shift if not (ver and r["name"] in self.ver_trained)
+                        -self.unseen_offset - (self.new_bar_shift if not (ver and (wide or r["name"] in self.ver_trained))
                                                else 0.0) for r in relations])
         vc, vm = [], []
         for (h, t), row in zip(zip(b["pair_h"].tolist(), b["pair_t"].tolist()), lg):
@@ -469,7 +480,7 @@ class Extractor:
             spk = self.ver_speakers == "margin" and (nodes[h].get("speaker") or nodes[t].get("speaker"))
             if ver and not spk:     # trained relations: the pair's best candidates near the bar go to the verifier
                 veto_rd = frozen and self.ver_veto_frozen
-                decide = lambda k: (relations[k]["name"] in self.ver_trained
+                decide = lambda k: ((wide or relations[k]["name"] in self.ver_trained)
                                     and not (veto_rd and relations[k]["name"] in self.rd_names))
                 tr = [k for k in order if decide(k)][:self.ver_top or top]   # default: as many per pair as the margin path keeps
                 for k in tr:
@@ -496,7 +507,11 @@ class Extractor:
             if self.ver_cap is not None and len(vc) > self.ver_cap:
                 key = (lambda j: abs(vm[j] - self.margin_shift)) if self.ver_rank == "near" else (lambda j: -vm[j])
                 sel = sorted(sorted(sel, key=key)[:self.ver_cap])
+            # beyond "trained", the verifier reads the caller's description of a relation it was not trained on
+            self._ver_user = ({r["name"]: {"name": r["name"], "description": r.get("description") or ""}
+                               for r in relations if r["name"] not in self.ver_trained} if wide else {})
             got = self._verify(w, nodes, spans, parts, [vc[j][:3] for j in sel])
+            self._ver_user = {}
             probs, verd = [None] * len(vc), {}
             for i, j in enumerate(sel):
                 probs[j] = got[i]

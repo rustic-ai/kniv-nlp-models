@@ -34,9 +34,24 @@ All are attributes of the `Kniv` object, loaded from `calibration.json`
 | `kniv.ver_veto` | 0 to 0.05 (see the card) | for the 96 built-in relations, the relation margin decides and the verifier only drops a fact below this probability | raise it (0.05 to 0.2) |
 | `kniv.open_threshold` | 0.2 | schema-free facts are kept at probability >= this | raise it (at 0.6, a half to two thirds as many are kept, at precision 0.88 to 0.97 with two judges agreeing) |
 | `kniv.ver_speakers` | `"verifier"` (tiny: `"margin"`) | `"margin"`: facts with a speaker argument skip the verifier | use `"verifier"` |
+| `kniv.ver_scope` (xlarge models) | `"all"` | which relations the verifier decides. `"all"`: every relation you name; `"conversation"`: every relation in a conversation, elsewhere the ones it was trained on; `"trained"`: only the ones it was trained on | use `"all"` |
 
 `Kniv(path, verifier=False)` turns the verifier off and gives v7.1-style
 decisions from the relation margin alone, at v7.1's speed.
+
+### Relations the verifier was not trained on
+
+The verifier was trained on a list of about 520 relation names. For a
+relation outside that list it reads the description you pass with the
+relation, so give new relations a one-sentence description.
+
+On the two xlarge models the verifier decides these relations too
+(`ver_scope` is `"all"`). Against deciding them from the relation margin,
+that is more precise in business conversations and scores higher on business
+relations in prose; on relations the model never trained on it trades recall
+for precision (each xlarge card gives its numbers). With `"trained"` the
+relation margin decides them (on xlarge-d, its second relation head), as in
+v7.1. The four smaller models always work as `"trained"`.
 
 ### Choosing a threshold
 
@@ -81,12 +96,13 @@ Each card gives its own numbers. In brief, these are the cases where another
 model fits better:
 
 - **Entity types you name.** Where typed entities matter more than facts,
-  use xlarge-u or the v7.1 model of that size. xlarge-d is 3.2 (Few-NERD) and
-  1.9 (CrossNER) points under v7.1 xlarge-d; medium and large are 1.6 and 2.2
+  use xlarge-u or the v7.1 model of that size. xlarge-d is 2.6 (Few-NERD) and
+  1.0 (CrossNER) points under v7.1 xlarge-d; medium and large are 1.6 and 2.2
   points under v7.1 on Few-NERD and level on CrossNER.
-- **xlarge-u in conversations** finds more facts than v7.1 and also keeps
-  more wrong ones (precision 0.57 against 0.76 on templated business
-  conversations). For conversational memory, raise `ver_threshold`.
+- **Relations the model never trained on** (xlarge models). The verifier
+  keeps few wrong facts there and finds few of the true ones. Where recall
+  on a new schema matters more, lower `ver_threshold`; on xlarge-u,
+  `ver_scope = "trained"` also gives more recall, at lower precision.
 - **tiny in natural conversations** gets very few facts exactly right; for
   conversational memory, use a larger model.
 - **Document relations** (Re-DocRED) are level with v7.1 or slightly under

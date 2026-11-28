@@ -468,6 +468,9 @@ class Kniv:
         self._rd = set(rd)
         # Entity types through their own label graph where the model has one (v8).
         self.type_graph = "type_label" if "type_label" in self.meta["graphs"] else "label"
+        # A second type label path, where the release has one: it names the type of each entity the first
+        # path kept. The entities, and so the facts, are the same with and without it.
+        self.relabel_graph = "type_relabel" if "type_relabel" in self.meta["graphs"] else None
         # v8: the fact verifier, where the release has one. It decides the
         # relations it was trained on (candidates down to ``floor`` under the
         # bar, kept at P >= ``threshold``), may veto Re-DocRED's relations in
@@ -480,6 +483,10 @@ class Kniv:
         self.open_threshold = float(vc.get("open_threshold", 0.2))
         # "margin": candidates with a speaker argument keep the margin rule
         self.ver_speakers = vc.get("speakers", "verifier")
+        # which relations the verifier decides: "trained" (the ones it was trained on; the margin or the route
+        # decides the rest), "conversation" (in a conversation, every relation; elsewhere the trained ones) or
+        # "all" (every relation everywhere)
+        self.ver_scope = vc.get("scope", "trained")
         # v8: the route for never-trained relations, where the release has one:
         # relations the verifier does not decide and that have no offset of their
         # own go to another run's relation step (its label, marker and attribute
@@ -715,6 +722,12 @@ class Kniv:
                     tags = [ENT_TAGS[x] for x in viterbi(log_softmax(o["ent"][0])[:W], al, st)]
                     props = {(a, b) for _, a, b in bio_spans(tags)}
                 pred = decode_spans(lg, cands, self.span_offset, props, self.span_boost or 0.0)
+                if pred and self.relabel_graph:
+                    temb2 = self.label_emb([type_text(t) for t in entity_types], self.relabel_graph)
+                    lg2 = self.run("span", span_words=o["span_words"],
+                                   start=np.asarray([s for s, _, _ in pred], dtype=np.int64),
+                                   end=np.asarray([e for _, e, _ in pred], dtype=np.int64), type_emb=temb2)[0]
+                    pred = [(s, e, int(j)) for (s, e, _), j in zip(pred, lg2[:, 1:].argmax(1))]
             else:
                 pred = []
             ner = []
@@ -777,7 +790,8 @@ class Kniv:
         E = len(spans)
         pairs = [(h, t) for h in range(E) for t in range(E) if h != t]
         routed = []
-        if self.route is not None and self.verifier is not None:
+        wide = self.verifier is not None and (self.ver_scope == "all" or (self.ver_scope == "conversation" and bool(parts)))
+        if self.route is not None and self.verifier is not None and not wide:
             routed = [r for r in relations if r["name"] not in self.verifier.trained and r["name"] not in self.rel_offsets]
             if routed:
                 names_r = {r["name"] for r in routed}
@@ -793,13 +807,13 @@ class Kniv:
             return nodes, route_facts
         temb = self.label_emb([label_text(r) for r in relations])
         logits, pair, labels, entv = self.run("marker", **marker_in, label_emb=temb)
-        off = np.array([self.rel_offsets.get(r["name"], -self.unseen_offset) for r in relations])
         facts, keep = [], []
         ver = self.verifier
         names = [r["name"] for r in relations]
+        off = np.array([self.rel_offsets.get(n, -self.unseen_offset) for n in names])
         veto_rd = not parts                       # Re-DocRED's relations in prose: the margin decides
         veto_on = veto_rd and self.ver_veto > 0
-        decide = [ver is not None and n in ver.trained and not (veto_rd and n in self._rd) for n in names]
+        decide = [ver is not None and (wide or n in ver.trained) and not (veto_rd and n in self._rd) for n in names]
         vetoable = [ver is not None and veto_on and n in self._rd and n in ver.trained for n in names]
         vc = []                                   # (pair index, relation index, margin, vetoable)
         for pi, ((h, t), row) in enumerate(zip(pairs, logits)):
@@ -824,6 +838,7 @@ class Kniv:
             rec = {"tokens": tokens, "sentence_spans": [list(x) for x in sp], "speakers": w.get("sentence_speakers"),
                    "participants": parts, "entities": [[tuple(int(x) for x in m) for m in ms] for ms in spans],
                    "names": [n["text"] for n in nodes]}
+            ver.extra = {r["name"]: r.get("description") or "" for r in relations} if wide else {}
             got = ver.score(rec, [(pairs[pi][0], pairs[pi][1], names[k]) for pi, k, _, _ in vc])
             lt = float(np.log(self.ver_threshold) - np.log1p(-self.ver_threshold))
             lv = float(np.log(self.ver_veto) - np.log1p(-self.ver_veto)) if self.ver_veto > 0 else 0.0
