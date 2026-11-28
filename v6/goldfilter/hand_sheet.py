@@ -74,10 +74,10 @@ def main() -> int:
           f"`{base.name}-answers.jsonl`.\n"]
     ans = []
     for q, it in enumerate(items, 1):
-        s = S[(it["ri"], it["ci"])]
         r = recs[it["ri"]]
         c = r["cands"][it["ci"]]
         r = with_swap(r, c)
+        s = S.get((it["ri"], it["ci"])) or {"head": r["names"][c["h"]], "rel": c["rel"], "tail": r["names"][c["t"]]}
         md.append(f"## {q}. {s['head']} --{s['rel']}--> {s['tail']}\n")
         md.append(passage(r, c) + "\n")
         ans.append({"q": q, "ri": it["ri"], "ci": it["ci"], "head": s["head"], "rel": s["rel"],

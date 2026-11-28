@@ -26,6 +26,8 @@ a stated-or-not check cannot see. Each rule names one failure:
   Gerunds (VBG) are left alone: a gerund phrase can be a noun;
 - ``role``: a speaker role (user, assistant) whose closest mention is neither a
   pronoun nor the role word ("[Who] was the father of programming?");
+- ``clause`` (spaCy parses only): a mention holding a verb with its own
+  subject ("New Zealand beat Bangladesh by 9 wickets");
 - ``count``: a bare number that is not a year ("89,000", article "28").
 
     uv run python -m v6.goldfilter.arg_check            # score on the hand checks, rates on the sample
@@ -52,9 +54,28 @@ ROLES = {"user", "assistant", "speaker", "narrator"}
 FINITE = {"VB", "VBP", "VBZ", "MD"}
 AFTER_PAST = {"DT", "IN", "RB", "RP", "PRP", "PRP$", "TO", "CC"}
 _tags: dict[tuple[str, int], list[str]] = {}
+_spacy: dict[tuple[str, int], dict] | None = None
+GUARD = True  # the EWT verb-share guard against tagger errors
+
+
+def use_spacy(recs: list[dict], guard: bool = False) -> None:
+    """Read tags and parses from the en_core_web_trf cache (``spacy_tags.py``)
+    instead of the small EWT tagger, and turn on the ``clause`` rule."""
+    global _spacy, GUARD
+    from v6.goldfilter.spacy_tags import load_cache
+    _spacy = {(recs[ri]["id"], st): j for (ri, st), j in load_cache().items()}
+    GUARD = guard
+
+
+def sent_parse(r: dict, a: int) -> tuple[int, dict | None]:
+    s = next(x for x in r["sentence_spans"] if x[0] <= a < x[1])
+    return s[0], _spacy.get((r["id"], s[0])) if _spacy is not None else None
 
 
 def sent_tags(r: dict, a: int) -> tuple[int, list[str]]:
+    off, p = sent_parse(r, a)
+    if p is not None:
+        return off, p["tag"]
     s = next(x for x in r["sentence_spans"] if x[0] <= a < x[1])
     key = (r["id"], s[0])
     if key not in _tags:
@@ -62,12 +83,36 @@ def sent_tags(r: dict, a: int) -> tuple[int, list[str]]:
     return s[0], _tags[key]
 
 
+def is_clause(r: dict, a: int, b: int) -> bool:
+    """The mention holds a verb together with its own subject ("New Zealand beat
+    Bangladesh", "Long-term debt increased"), and the verb is not a relative or
+    adjectival clause inside a noun phrase ("the key that never left him")."""
+    off, p = sent_parse(r, a)
+    if p is None or b - a < 2:
+        return False
+    lo, hi = a - off, min(b - off, len(p["tag"]))
+    for i in range(lo, hi):
+        if not p["tag"][i].startswith(("VB", "MD")) or p["tag"][i] == "VBG":
+            continue
+        if p["dep"][i] in ("relcl", "acl", "amod", "compound") and lo <= p["head"][i] < hi:
+            continue
+        if r["tokens"][off + i][:1].isupper():
+            continue  # title case: a headline or a work's title ("Look What God Gave Her")
+        if any(p["head"][k] == i and p["dep"][k] == "mark" and r["tokens"][off + k].lower() == "with"
+               for k in range(lo, hi)):
+            continue  # absolute construction ("with the JIT enabled")
+        if any(p["head"][k] == i and p["dep"][k] in ("nsubj", "nsubjpass", "expl")
+               for k in range(lo, hi) if k != i):
+            return True
+    return False
+
+
 def is_vp(r: dict, a: int, b: int) -> bool:
     tok = r["tokens"]
     off, tags = sent_tags(r, a)
     t = tags[a - off:b - off]
     w = tok[a:b]
-    share = load_tagger().verb_share
+    share = load_tagger().verb_share if GUARD else (lambda _w: 1.0)
     i = 0
     while i < len(t) - 1 and t[i] == "RB":
         i += 1  # skip leading adverbs ("easily navigate ...")
@@ -168,6 +213,8 @@ def flags(r: dict, c: dict) -> list[str]:
                 break
         if ms and all(is_vp(r, a, b) for a, b in ms):
             out.append("vp")
+        if _spacy is not None and ms and all(is_clause(r, a, b) for a, b in ms):
+            out.append("clause")
         if is_count(name) and not any(v in c["rel"].lower() for v in VALUE_RELS):
             out.append("count")
         mw = set().union(*(words(" ".join(tok[a:b])) for a, b in ms)) if ms else set()
@@ -180,8 +227,12 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--src", default="data/v6-corpus/verifier_v3full.json")
     ap.add_argument("--answers", default="data/gold-pilot/hand-checks-1-answers.jsonl")
+    ap.add_argument("--tagger", choices=["ewt", "spacy"], default="ewt")
+    ap.add_argument("--guard", action="store_true", help="keep the EWT verb-share guard with spaCy tags")
     a = ap.parse_args()
     recs = json.loads(Path(a.src).read_text())["records"]
+    if a.tagger == "spacy":
+        use_spacy(recs, a.guard)
     A = [json.loads(l) for l in open(a.answers)]
     tp = fp = fn = tn = 0
     by = collections.Counter()
