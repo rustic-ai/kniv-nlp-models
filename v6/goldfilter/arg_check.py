@@ -16,7 +16,17 @@ a stated-or-not check cannot see. Each rule names one failure:
   ("[Arne L] .");
 - ``verb``: a one-token lowercase argument that reads as a verb form
   ("analyzing", "loaned", "carry");
-- ``mismatch``: the name shares no word with any of its mentions.
+- ``mismatch``: the name shares no word with any of its mentions;
+- ``vp``: a mention that is a verb phrase or clause by its PTB tags (a local
+  tagger trained on UD EWT, ``pos_tagger.py``): a lowercase first word tagged
+  as a base, present or modal verb ("invade Caria", "turn off the box"), a
+  past form followed by a function word ("crashed again", "aborted with an
+  error", "shared 63 runs"), a finite verb after the first word ("the object
+  has no header"), or leading adverbs skipped ("easily navigate ...").
+  Gerunds (VBG) are left alone: a gerund phrase can be a noun;
+- ``role``: a speaker role (user, assistant) whose closest mention is neither a
+  pronoun nor the role word ("[Who] was the father of programming?");
+- ``count``: a bare number that is not a year ("89,000", article "28").
 
     uv run python -m v6.goldfilter.arg_check            # score on the hand checks, rates on the sample
 """
@@ -28,6 +38,7 @@ import json
 from pathlib import Path
 
 from v6.goldfilter.common import with_swap
+from v6.goldfilter.pos_tagger import load as load_tagger
 
 MAX_LEN = 12
 DET = {"the", "a", "an", "this", "that", "these", "those", "its", "their", "his", "her", "our", "my",
@@ -38,6 +49,66 @@ FUNC = {"to", "of", "for", "with", "by", "in", "on", "at", "from", "and", "or", 
 VERBS = {"carry", "set", "get", "make", "take", "use", "keep", "run", "go", "do", "find", "give",
          "handle", "help", "try", "put", "check", "add", "see", "buy", "sell", "pay", "send"}
 ROLES = {"user", "assistant", "speaker", "narrator"}
+FINITE = {"VB", "VBP", "VBZ", "MD"}
+AFTER_PAST = {"DT", "IN", "RB", "RP", "PRP", "PRP$", "TO", "CC"}
+_tags: dict[tuple[str, int], list[str]] = {}
+
+
+def sent_tags(r: dict, a: int) -> tuple[int, list[str]]:
+    s = next(x for x in r["sentence_spans"] if x[0] <= a < x[1])
+    key = (r["id"], s[0])
+    if key not in _tags:
+        _tags[key] = load_tagger().tag(r["tokens"][s[0]:s[1]])
+    return s[0], _tags[key]
+
+
+def is_vp(r: dict, a: int, b: int) -> bool:
+    tok = r["tokens"]
+    off, tags = sent_tags(r, a)
+    t = tags[a - off:b - off]
+    w = tok[a:b]
+    share = load_tagger().verb_share
+    i = 0
+    while i < len(t) - 1 and t[i] == "RB":
+        i += 1  # skip leading adverbs ("easily navigate ...")
+    t, w = t[i:], w[i:]
+    nxt = t[1] if len(t) > 1 else ""
+    sentence_start = a + i in {x[0] for x in r["sentence_spans"]}
+    if not (w[0][:1].islower() or sentence_start and len(t) > 1 and t[0] == "VB" and share(w[0]) >= 0.5):
+        return False
+    if t[0] in FINITE and (share(w[0]) >= 0.5 or nxt in AFTER_PAST and share(w[0]) >= 0.2
+                           or t[0] == "VB" and nxt in ("DT", "PRP$", "PRP") and share(w[0]) >= 0.05):
+        return True
+    if t[0] in ("VBD", "VBN") and (nxt in AFTER_PAST or t[0] == "VBD" and nxt == "CD") and share(w[0]) >= 0.5:
+        return True
+    if t[0] not in ("DT", "NN", "NNS", "PRP"):
+        return False
+    for k in range(1, len(t)):
+        if t[k - 1] in ("WDT", "WP", "IN", "TO"):
+            return False  # a relative or prepositional clause inside a noun phrase
+        if t[k] in ("VBZ", "VBD", "VBP", "MD") and w[k][:1].islower() and share(w[k]) >= 0.5:
+            return True
+    return False
+
+
+ROLE_WORDS = {"i", "me", "my", "mine", "myself", "we", "us", "our", "ours", "you", "your", "yours",
+              "user", "assistant", "speaker", "narrator", "system"}
+
+
+def bad_role_mention(r: dict, k: int, m: tuple[int, int]) -> bool:
+    """A speaker role marked on a word that is neither a pronoun nor the role ("Who", "Okay", "Papa")."""
+    return r["names"][k].lower() in ROLES and not any(x.lower() in ROLE_WORDS for x in r["tokens"][m[0]:m[1]])
+
+
+VALUE_RELS = ("count", "value", "quantity", "population", "number", "amount", "property", "size", "rate",
+              "price", "cost", "age", "duration")
+
+
+def is_count(name: str) -> bool:
+    nt = name.replace(",", "").replace(".", "").split()
+    if not nt or not all(x.isdigit() for x in nt):
+        return False
+    return not (len(nt) == 1 and len(nt[0]) == 4 and 1000 <= int(nt[0]) <= 2100)
 
 
 def words(s: str) -> set[str]:
@@ -70,10 +141,12 @@ def flags(r: dict, c: dict) -> list[str]:
     hw, tw = words(hn), words(tn)
     if hw and tw and (hw <= tw or tw <= hw):
         out.append("contained")
-    for k in (c["h"], c["t"]):
+    for k, m in zip((c["h"], c["t"]), closest(r, c)):
         name, ms = r["names"][k], r["entities"][k]
         nt = name.split()
         if name.lower() in ROLES:
+            if bad_role_mention(r, k, m):
+                out.append("role")
             continue
         if len(nt) > MAX_LEN:
             out.append("long")
@@ -93,6 +166,10 @@ def flags(r: dict, c: dict) -> list[str]:
                     (nxt == "." and len(last) == 1 and last.isupper()):
                 out.append("cut")
                 break
+        if ms and all(is_vp(r, a, b) for a, b in ms):
+            out.append("vp")
+        if is_count(name) and not any(v in c["rel"].lower() for v in VALUE_RELS):
+            out.append("count")
         mw = set().union(*(words(" ".join(tok[a:b])) for a, b in ms)) if ms else set()
         if words(name) and not (words(name) & mw):
             out.append("mismatch")
